@@ -1,0 +1,7 @@
+{
+  "id": "morango",
+  "name": "Morango",
+  "tagline": "Morango com olhos, braços e luvas brancas (skin 3D feita no Blender)",
+  "primaryColor": "#e5233b",
+  "fallbackMood": "idle"
+}

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>O Smartar pede para os aplicativos fecharem quando você solicita (por exemplo, “feche a calculadora”).</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>O Smartar usa o microfone só quando você toca no botão de voz, para transcrever o que você fala no próprio computador.</string>
+</dict>
+</plist>

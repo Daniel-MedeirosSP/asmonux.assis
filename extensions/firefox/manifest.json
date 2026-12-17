@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "Smartar Bridge (Firefox)",
+  "version": "0.1.0",
+  "description": "Conecta abas abertas do Firefox ao Smartar Widget local.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "smartar-bridge@smartar.local",
+      "strict_min_version": "115.0"
+    }
+  },
+  "permissions": ["activeTab", "scripting", "storage"],
+  "host_permissions": ["http://127.0.0.1:47891/*"],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Smartar Bridge"
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["collector.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

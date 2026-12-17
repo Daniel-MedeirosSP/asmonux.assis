@@ -1,0 +1,7 @@
+{
+  "id": "zefiro",
+  "name": "Zéfiro",
+  "tagline": "Mago estelar original (skin 3D feita no Blender)",
+  "primaryColor": "#8b3fe8",
+  "fallbackMood": "idle"
+}

@@ -1,0 +1,7 @@
+{
+  "id": "solar",
+  "name": "Solar",
+  "tagline": "Lutador de cabelo espetado: chi, chutes e esferas do dragão (3D, Blender)",
+  "primaryColor": "#f26a14",
+  "fallbackMood": "idle"
+}
