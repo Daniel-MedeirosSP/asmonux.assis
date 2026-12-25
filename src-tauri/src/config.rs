@@ -32,7 +32,7 @@ impl Default for LlmPowerMode {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SmartarConfig {
+pub struct AsmonuxAssisConfig {
     pub data_dir: PathBuf,
     pub logs_dir: PathBuf,
     pub models_dir: PathBuf,
@@ -53,15 +53,15 @@ pub struct SmartarConfig {
     pub always_on_top: bool,
 }
 
-impl SmartarConfig {
-    /// `~/.smartar`, or `SMARTAR_HOME` when set (portable installs, first-run tests).
+impl AsmonuxAssisConfig {
+    /// `~/.asmonux.assis`, or `ASMONUX_ASSIS_HOME` when set (portable installs, first-run tests).
     pub fn default_base_dir() -> PathBuf {
-        if let Some(home) = std::env::var_os("SMARTAR_HOME").filter(|v| !v.is_empty()) {
+        if let Some(home) = std::env::var_os("ASMONUX_ASSIS_HOME").filter(|v| !v.is_empty()) {
             return PathBuf::from(home);
         }
         dirs::home_dir()
             .unwrap_or_else(|| PathBuf::from("."))
-            .join(".smartar")
+            .join(".asmonux.assis")
     }
 
     pub fn new_with_base_dir(base_dir: impl AsRef<Path>) -> Self {
@@ -71,7 +71,7 @@ impl SmartarConfig {
         Self {
             data_dir: base,
             logs_dir,
-            llm_model_path: models_dir.join("Qwen2.5-1.5B-Instruct-Q4_K_M.gguf"),
+            llm_model_path: models_dir.join("asmonux-assis-typed-q4_k_m.gguf"),
             stt_model_path: models_dir.join(DEFAULT_STT_MODEL_DIR),
             tts_voice_model_path: models_dir.join("pt_BR-faber-medium.onnx"),
             models_dir,
@@ -86,7 +86,7 @@ impl SmartarConfig {
             default_search_engines: vec!["duckduckgo".to_string()],
             browser_bridge_port: 47891,
             browser_bridge_token: Uuid::new_v4().to_string(),
-            always_on_top: true,
+            always_on_top: false,
         }
     }
 
@@ -155,7 +155,7 @@ mod tests {
     #[test]
     fn new_configs_use_parakeet_and_old_whisper_configs_are_migrated() {
         let dir = tempdir().unwrap();
-        let mut cfg = SmartarConfig::new_with_base_dir(dir.path());
+        let mut cfg = AsmonuxAssisConfig::new_with_base_dir(dir.path());
         assert_eq!(cfg.stt_binary_path, "sherpa-onnx-offline");
         assert_eq!(cfg.stt_model_path, dir.path().join("models").join(DEFAULT_STT_MODEL_DIR));
         assert!(!cfg.migrate_stt_to_parakeet(), "config nova não muda");
@@ -163,12 +163,12 @@ mod tests {
         cfg.stt_binary_path = "whisper-cli".to_string();
         cfg.stt_model_path = cfg.models_dir.join("ggml-tiny.bin");
         cfg.save().unwrap();
-        let loaded = SmartarConfig::load_or_create(dir.path()).unwrap();
+        let loaded = AsmonuxAssisConfig::load_or_create(dir.path()).unwrap();
         assert_eq!(loaded.stt_binary_path, "sherpa-onnx-offline");
         assert_eq!(loaded.stt_model_path, dir.path().join("models").join(DEFAULT_STT_MODEL_DIR));
 
         // Motor escolhido de propósito pelo usuário: não mexe.
-        let mut custom = SmartarConfig::new_with_base_dir(dir.path());
+        let mut custom = AsmonuxAssisConfig::new_with_base_dir(dir.path());
         custom.stt_binary_path = "/opt/meu-stt".to_string();
         custom.stt_model_path = custom.models_dir.join("ggml-large.bin");
         assert!(!custom.migrate_stt_to_parakeet());

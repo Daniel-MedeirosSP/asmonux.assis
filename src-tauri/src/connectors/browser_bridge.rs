@@ -93,7 +93,7 @@ async fn handle_connection(
         let lower = line.to_lowercase();
         if let Some(rest) = lower.strip_prefix("content-length:") {
             content_length = rest.trim().parse().unwrap_or(0);
-        } else if lower.starts_with("x-smartar-token:") {
+        } else if lower.starts_with("x-asmonux-assis-token:") {
             if let Some((_, val)) = line.split_once(':') {
                 provided_token = val.trim().to_string();
             }
@@ -101,7 +101,7 @@ async fn handle_connection(
     }
 
     if request_line.starts_with("OPTIONS ") {
-        let resp = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Content-Type, X-Smartar-Token\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nContent-Length: 0\r\n\r\n";
+        let resp = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Content-Type, X-Asmonux-Assis-Token\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nContent-Length: 0\r\n\r\n";
         reader.get_mut().write_all(resp.as_bytes()).await?;
         return Ok(());
     }

@@ -110,7 +110,30 @@ export interface ChatMessageItem {
   mermaid?: MermaidOutput | null;
 }
 
-export interface SmartarConfig {
+export type AppLocale = "pt" | "en" | "es";
+
+export interface SystemLocaleInfo {
+  locale: AppLocale;
+  raw_tag: string;
+  language_name: string;
+}
+
+export interface ActiveTimerSnapshot {
+  id: string;
+  label: string;
+  total_secs: number;
+  fires_at_epoch_ms: number;
+  fires_at_hm: string;
+}
+
+export interface TimerFiredEvent {
+  id: string;
+  label: string;
+  fired_at_hm: string;
+  message: string;
+}
+
+export interface AsmonuxAssisConfig {
   selected_avatar: string;
   llm_power_mode: LlmPowerMode;
   always_on_top: boolean;

@@ -55,7 +55,7 @@ if (fs.existsSync(path.join(outDir, "bin", exe)) && fs.readFileSync(stampFile, "
 const name = `sherpa-onnx-${SHERPA_VERSION}-${asset.file}.tar.bz2`;
 const url = `https://github.com/k2-fsa/sherpa-onnx/releases/download/${SHERPA_VERSION}/${name}`;
 // Arquivo baixado fica numa pasta nova e vazia, fora do repositório.
-const work = fs.mkdtempSync(path.join(os.tmpdir(), "smartar-sherpa-"));
+const work = fs.mkdtempSync(path.join(os.tmpdir(), "asmonux-assis-sherpa-"));
 try {
   console.log(`[sherpa] baixando ${name}…`);
   const archive = path.join(work, name);

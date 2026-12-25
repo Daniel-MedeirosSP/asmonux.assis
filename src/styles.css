@@ -214,16 +214,105 @@ body {
 
 .quick-box-reply {
   margin: 0;
-  max-height: 84px;
+  min-height: 54px;
+  max-height: 260px;
   overflow-y: auto;
-  padding: 5px 7px;
+  padding: 7px 8px;
   background: #1e293b;
   border-radius: 6px;
   color: #e2e8f0;
-  font-size: 10.5px;
-  line-height: 1.4;
+  font-size: 11px;
+  line-height: 1.45;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.timer-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 120px;
+  overflow-y: auto;
+}
+
+.timer-strip.panel {
+  padding: 0 12px 6px;
+  max-height: 150px;
+}
+
+.timer-strip-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 9.5px;
+  color: #93c5fd;
+  padding: 0 2px;
+}
+
+.timer-strip-clear {
+  border: none;
+  background: transparent;
+  color: #f87171;
+  font-size: 9.5px;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.timer-strip-clear:hover {
+  text-decoration: underline;
+}
+
+.timer-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 7px;
+  background: rgba(30, 58, 138, 0.45);
+  border: 1px solid #3b82f6;
+  border-radius: 6px;
+  color: #e0f2fe;
+  font-size: 10.5px;
+  line-height: 1.3;
+}
+
+.timer-pill-info {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.timer-pill-clock {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  color: #93c5fd;
+  flex-shrink: 0;
+}
+
+.timer-pill-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.timer-pill-cancel {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.5);
+  color: #cbd5e1;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.timer-pill-cancel:hover {
+  background: #ef4444;
+  color: #fff;
 }
 
 .quick-box-reply.busy {
@@ -253,7 +342,7 @@ body {
   list-style: none;
   margin: 0;
   padding: 0;
-  max-height: 120px;
+  max-height: 220px;
   overflow-y: auto;
 }
 
@@ -809,6 +898,57 @@ body {
   animation: avatar-pop 0.38s ease-out, avatar-float 3.2s 0.38s infinite ease-in-out;
 }
 
+/* Skins 2D com patrulha: passo suave sem espelhamento/flip 2D. */
+.avatar-stage[data-motion="patrol"]:not([data-kind="model3d"]).mood-idle:not([data-activity]) .avatar-motion,
+.avatar-stage[data-motion="patrol"]:not([data-kind="model3d"]).mood-smile:not([data-activity]) .avatar-motion {
+  animation: avatar-pop 0.38s ease-out, avatar-patrol-walk 5.6s 0.38s infinite ease-in-out;
+}
+
+.avatar-stage[data-motion="patrol"]:not([data-kind="model3d"])[data-activity="working"] .avatar-motion,
+.avatar-stage[data-motion="patrol"]:not([data-kind="model3d"])[data-activity="kick"] .avatar-motion {
+  animation: avatar-pop 0.38s ease-out, avatar-patrol-run 2.4s 0.38s infinite ease-in-out;
+}
+
+/* Avatares 3D reais (.glb): toda rotação, locomoção e recuo acontecem no motor 3D Three.js (zero flip 2D!). */
+.avatar-stage[data-kind="model3d"] .avatar-motion {
+  animation: avatar-pop 0.3s ease-out !important;
+}
+
+/* Disparo de shotgun (almoço / combate) em skins 2D: base firme com recuo tático e brilho alaranjado. */
+.avatar-stage[data-combat="shoot"]:not([data-kind="model3d"]) .avatar-motion {
+  animation: avatar-pop 0.3s ease-out, avatar-shotgun-recoil 1.2s 0.3s infinite ease-out;
+}
+
+.avatar-stage[data-combat="shoot"]:not([data-kind="model3d"]) .avatar-sprite {
+  animation: avatar-shotgun-glow 1.2s infinite ease-out;
+}
+
+.avatar-glb-canvas {
+  display: block;
+  object-fit: contain;
+}
+
+.avatar-glb-canvas.interactive {
+  cursor: grab;
+  touch-action: none;
+}
+
+.avatar-glb-canvas.interactive:active {
+  cursor: grabbing;
+}
+
+.avatar-3d-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  border: 2px solid #22c55e;
+  background: rgba(15, 23, 42, 0.85);
+  color: #e2e8f0;
+  font-weight: 700;
+  font-size: 13px;
+}
+
 /* Gestos à toa (só em idle): pulinho, espiada para o lado ou balanço. */
 .avatar-stage[data-fidget="hop"] .avatar-motion > * {
   animation: avatar-hop 0.9s ease-out;
@@ -885,6 +1025,113 @@ body {
   display: block;
   color: #94a3b8;
   font-size: 11px;
+}
+
+.avatar-card-row {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.avatar-card-row .avatar-card {
+  flex: 1;
+}
+
+.avatar-delete-btn {
+  flex-shrink: 0;
+  background: rgba(127, 29, 29, 0.35);
+  color: #fca5a5;
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  border-radius: 10px;
+  padding: 0 9px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.avatar-delete-btn:hover {
+  background: rgba(239, 68, 68, 0.45);
+  color: #fff;
+}
+
+.routine-tester {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #334155;
+}
+
+.avatar-import-card {
+  background: #141e33;
+  border: 1px dashed #3b82f6;
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.avatar-import-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.avatar-import-form {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.avatar-import-form input[type="text"] {
+  width: 100%;
+  background: #0b1120;
+  color: #f8fafc;
+  border: 1px solid #334155;
+  border-radius: 7px;
+  padding: 6px 8px;
+  font-size: 12px;
+}
+
+.avatar-import-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 11px;
+  color: #cbd5e1;
+}
+
+.avatar-file-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: #1e293b;
+  border: 1px solid #334155;
+  color: #e2e8f0;
+  border-radius: 7px;
+  padding: 5px 9px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.avatar-file-btn:hover {
+  border-color: #3b82f6;
+}
+
+.avatar-import-msg {
+  font-size: 11px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: rgba(34, 197, 94, 0.14);
+  color: #86efac;
+  border: 1px solid rgba(34, 197, 94, 0.35);
+}
+
+.avatar-import-msg.error {
+  background: rgba(239, 68, 68, 0.14);
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.4);
 }
 
 .mermaid-panel {
@@ -1175,6 +1422,34 @@ body {
   40% { transform: rotate(6deg); }
   60% { transform: rotate(-4deg); }
   80% { transform: rotate(3deg); }
+}
+
+@keyframes avatar-patrol-walk {
+  0%, 100% { transform: translateX(-8px) translateY(0); }
+  25% { transform: translateX(0) translateY(-2px); }
+  50% { transform: translateX(8px) translateY(0); }
+  75% { transform: translateX(0) translateY(-2px); }
+}
+
+@keyframes avatar-patrol-run {
+  0%, 100% { transform: translateX(-11px) translateY(0); }
+  25% { transform: translateX(0) translateY(-3px); }
+  50% { transform: translateX(11px) translateY(0); }
+  75% { transform: translateX(0) translateY(-3px); }
+}
+
+@keyframes avatar-shotgun-recoil {
+  0%, 10% { transform: translate(0, 0) scale(1); }
+  18% { transform: translate(3px, -2px) scale(1.03); }
+  32% { transform: translate(0, 0) scale(1); }
+  100% { transform: translate(0, 0) scale(1); }
+}
+
+@keyframes avatar-shotgun-glow {
+  0%, 10% { filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.4)); }
+  18% { filter: drop-shadow(0 0 14px rgba(255, 115, 25, 0.92)); }
+  34% { filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.4)); }
+  100% { filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.4)); }
 }
 
 /* Movimento reduzido: o avatar fica parado no lugar, mas continua piscando e mexendo a boca. */

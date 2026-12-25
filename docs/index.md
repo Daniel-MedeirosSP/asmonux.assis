@@ -1,9 +1,9 @@
-# Smartar — Assistente Desktop Cross-Platform Offline
+# Asmonux.Assis — Assistente Desktop Cross-Platform Offline
 
 !!! info "Docs-as-Code & TechDocs"
     Esta documentação é versionada junto ao código-fonte e validada continuamente via `mkdocs build --strict` e `catalog-info.yaml` (`backstage.io/techdocs-ref: dir:.`).
 
-O **Smartar** é um widget desktop residente para **Windows, macOS e Linux**, desenvolvido em **Rust + Tauri v2 + React/TypeScript**, projetado para agir em **menos de 5 segundos** com **LLM local ≤ 2 GiB**, **voz 100% offline (STT + TTS)**, conectores nativos de produtividade e proteção web **Política B**.
+O **Asmonux.Assis** é um widget desktop residente para **Windows, macOS e Linux**, desenvolvido em **Rust + Tauri v2 + React/TypeScript**, projetado para agir em **menos de 5 segundos** com **LLM local ≤ 2 GiB**, **voz 100% offline (STT + TTS)**, conectores nativos de produtividade e proteção web **Política B**.
 
 ## Pilares do Projeto
 

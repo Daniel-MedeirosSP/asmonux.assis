@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AsmonuxAssisAction",
+  "description": "Contrato JSON tipado do modelo pequeno (SLM) do Asmonux.Assis para roteamento de ações desktop (Linux/Windows/macOS), ecossistema Asmonux e respostas curtas em PT-BR.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["action", "target", "requires_confirmation", "mood", "reply"],
+  "properties": {
+    "action": {
+      "type": "string",
+      "enum": [
+        "open_app",
+        "close_app",
+        "open_browser",
+        "math",
+        "calendar_open",
+        "calendar_add",
+        "calendar_list",
+        "terminal",
+        "asmonux",
+        "system_telemetry",
+        "detect_apps",
+        "list_windows",
+        "list_apps",
+        "file_memory",
+        "web_search",
+        "mermaid",
+        "clarify",
+        "reply"
+      ],
+      "description": "Intenção tipada a ser executada pelo backend Rust do Asmonux.Assis."
+    },
+    "target": {
+      "type": "string",
+      "description": "Argumento principal da ação (ex.: nome do app, expressão matemática, descrição do evento, comando shell, subação asmonux, query de busca/memória ou vazio quando não aplicável)."
+    },
+    "requires_confirmation": {
+      "type": "boolean",
+      "description": "Sempre true para comandos shell que alteram estado ou são destrutivos (rm, del, sudo, reboot, shutdown, format, kill, apt install/remove, chmod/chown, etc.)."
+    },
+    "mood": {
+      "type": "string",
+      "enum": ["smile", "cry", "angry", "nauseous", "flu", "migraine"],
+      "description": "Expressão do avatar 3D do Asmonux.Assis."
+    },
+    "reply": {
+      "type": "string",
+      "description": "Resposta curta em português (máximo 2 frases) confirmando a ação, pedindo clarificação ou respondendo à dúvida."
+    }
+  }
+}

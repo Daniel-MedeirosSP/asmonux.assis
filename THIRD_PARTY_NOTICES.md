@@ -1,6 +1,6 @@
 # Componentes de terceiros
 
-O Smartar roda a IA e o reconhecimento de voz no próprio computador usando os componentes abaixo.
+O Asmonux.Assis roda a IA e o reconhecimento de voz no próprio computador usando os componentes abaixo.
 Os motores vão dentro do instalador; os modelos são baixados uma única vez, na primeira abertura,
 fixados por commit e conferidos por SHA-256.
 
@@ -30,5 +30,5 @@ Os textos completos das licenças ficam ao lado dos binários, em `llama/LICENSE
 - Licença: Creative Commons Attribution 4.0 International (CC-BY-4.0) — https://creativecommons.org/licenses/by/4.0/
 - Modelo original: https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3
 - Alterações: o modelo foi convertido para ONNX e quantizado em int8 pelo projeto sherpa-onnx
-  (https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8). O Smartar usa os
+  (https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8). O Asmonux.Assis usa os
   arquivos convertidos sem outras modificações.

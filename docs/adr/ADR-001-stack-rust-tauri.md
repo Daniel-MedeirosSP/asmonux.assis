@@ -4,7 +4,7 @@
 Aprovado pelo usuário em 2026-12-07.
 
 ## Contexto
-O Smartar precisa rodar em Windows, macOS e Linux como widget residente com footprint mínimo, latência inicial `< 5s`, acesso nativo a processos, sistema de arquivos, janelas e áudio offline, além de renderizar diagramas Mermaid, gráficos e avatares animados a 60fps.
+O Asmonux.Assis precisa rodar em Windows, macOS e Linux como widget residente com footprint mínimo, latência inicial `< 5s`, acesso nativo a processos, sistema de arquivos, janelas e áudio offline, além de renderizar diagramas Mermaid, gráficos e avatares animados a 60fps.
 
 ## Decisão
 Adotar **Rust + Tauri v2** para o Core Engine e **React 19 + TypeScript + Vite** na camada de apresentação WebView nativa (`WebView2` / `WKWebView` / `WebKitGTK`).

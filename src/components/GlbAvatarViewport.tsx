@@ -1,0 +1,501 @@
+import React, { useEffect, useRef, useState } from "react";
+import * as THREE from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import type { Model3DAvatarDefinition } from "../avatars/catalog";
+import type { Activity, AvatarMood } from "../types";
+
+type ClipRole = "walk" | "run" | "shoot" | "idle" | "thinking" | "talking" | "alert";
+
+const CLIP_PATTERNS: Record<ClipRole, RegExp[]> = {
+  walk: [/walk/i, /andar/i, /march/i, /stride/i],
+  run: [/run/i, /sprint/i, /correr/i, /jog/i, /dash/i],
+  shoot: [/shoot/i, /shotgun/i, /fire/i, /atir/i, /blast/i, /gun/i],
+  idle: [/idle/i, /stand/i, /breath/i, /parado/i],
+  thinking: [/think/i, /pens/i, /ponder/i],
+  talking: [/talk/i, /speak/i, /fal/i, /chat/i],
+  alert: [/alert/i, /attack/i, /combat/i, /ready/i, /fight/i],
+};
+
+function resolveDesiredRole(mood: AvatarMood, activity?: Activity | null): ClipRole {
+  if (activity === "lunch" || activity === "fight" || activity === "dragon_ball") return "shoot";
+  if (activity === "working" || activity === "kick") return "run";
+  if (activity === "chi") return "alert";
+  if (activity === "coffee" || activity === "water") return "idle";
+  if (activity === "dinner") return "talking";
+  if (mood === "thinking") return "thinking";
+  if (mood === "speaking") return "talking";
+  if (mood === "angry" || mood === "migraine") return "alert";
+  if (mood === "listening") return "idle";
+  if (mood === "cry" || mood === "flu" || mood === "nauseous") return "thinking";
+  // Em descanso (idle / smile), permanece andando em 3D!
+  return "walk";
+}
+
+function lerpAngle(a: number, b: number, alpha: number): number {
+  let diff = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return a + diff * alpha;
+}
+
+/**
+ * Calcula a bounding box REAL no mundo (incluindo deformação de SkinnedMesh na pose ativa).
+ * Evita o bug clássico de Box3().setFromObject() usar a bind pose deitada/descalibrada em glTFs rigados.
+ */
+function computeSkinnedBounds(root: THREE.Object3D): THREE.Box3 {
+  root.updateMatrixWorld(true);
+  const box = new THREE.Box3();
+  const v = new THREE.Vector3();
+
+  root.traverse((node) => {
+    const mesh = node as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.geometry) return;
+    const pos = mesh.geometry.getAttribute("position");
+    if (!pos || pos.count === 0) return;
+
+    const skinned = node as THREE.SkinnedMesh;
+    const isSkinned = Boolean(skinned.isSkinnedMesh && skinned.skeleton && typeof skinned.applyBoneTransform === "function");
+    if (isSkinned) {
+      skinned.skeleton.update();
+    }
+
+    // Amostragem uniforme rápida (<= 1500 vértices por malha, < 1ms no total)
+    const step = Math.max(1, Math.floor(pos.count / 1500));
+    for (let i = 0; i < pos.count; i += step) {
+      v.fromBufferAttribute(pos, i);
+      if (isSkinned) {
+        skinned.applyBoneTransform(i, v);
+      }
+      v.applyMatrix4(mesh.matrixWorld);
+      if (Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z)) {
+        box.expandByPoint(v);
+      }
+    }
+  });
+
+  return box;
+}
+
+function disposeSceneObject(root: THREE.Object3D | null) {
+  if (!root) return;
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (mesh.geometry) mesh.geometry.dispose();
+    if (mesh.material) {
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const m of mats) {
+        for (const v of Object.values(m)) {
+          if (v && typeof v === "object" && "isTexture" in v && (v as THREE.Texture).isTexture) {
+            (v as THREE.Texture).dispose();
+          }
+        }
+        m.dispose();
+      }
+    }
+  });
+}
+
+interface GlbAvatarViewportProps {
+  avatar: Model3DAvatarDefinition;
+  mood: AvatarMood;
+  activity?: Activity | null;
+  size: number;
+  /** Permite arrastar para girar em 360° (usado no preview da aba Avatares, nunca no widget flutuante). */
+  interactive?: boolean;
+}
+
+/**
+ * Renderizador WebGL PBR 3D em tempo real (Three.js + RoomEnvironment + ACESFilmic)
+ * com fundo transparente e giro/locomoção 3D real (sem nenhum flip 2D).
+ */
+export const GlbAvatarViewport: React.FC<GlbAvatarViewportProps> = ({
+  avatar,
+  mood,
+  activity,
+  size,
+  interactive = false,
+}) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const roleRef = useRef<ClipRole>(resolveDesiredRole(mood, activity));
+  const userOrbitRef = useRef(0);
+  const dragRef = useRef<{ active: boolean; startX: number; startOrbit: number }>({
+    active: false,
+    startX: 0,
+    startOrbit: 0,
+  });
+  const [fallback, setFallback] = useState(false);
+
+  roleRef.current = resolveDesiredRole(mood, activity);
+
+  useEffect(() => {
+    setFallback(false);
+    userOrbitRef.current = 0;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        canvas,
+        antialias: true,
+        alpha: true,
+        powerPreference: "high-performance",
+      });
+    } catch {
+      setFallback(true);
+      return;
+    }
+
+    let disposed = false;
+    let rafId = 0;
+
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.18;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(size, size, false);
+
+    const baseCamY = avatar.cameraY ?? 0.98;
+    const baseCamZ = avatar.cameraZ ?? 3.55;
+    const baseLookY = avatar.lookAtY ?? 0.92;
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 30);
+    camera.position.set(0, baseCamY, baseCamZ);
+    camera.lookAt(0, baseLookY, 0);
+
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envScene = new RoomEnvironment();
+    const envRT = pmrem.fromScene(envScene, 0.04);
+    scene.environment = envRT.texture;
+    if ("environmentIntensity" in scene) {
+      (scene as THREE.Scene & { environmentIntensity: number }).environmentIntensity = 0.72;
+    }
+    envScene.dispose();
+
+    // Iluminação 3D PBR de estúdio (3 pontos + contraluz na cor do personagem + clarão dinâmico)
+    scene.add(new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 0.78));
+
+    const keyLight = new THREE.DirectionalLight(0xfff7ed, 2.35);
+    keyLight.position.set(2.2, 3.6, 3.2);
+    scene.add(keyLight);
+
+    const fillLight = new THREE.DirectionalLight(0x93c5fd, 0.92);
+    fillLight.position.set(-2.6, 1.9, 2.4);
+    scene.add(fillLight);
+
+    const rimColor = new THREE.Color(avatar.primaryColor || "#22c55e");
+    const rimLight = new THREE.DirectionalLight(rimColor, 2.0);
+    rimLight.position.set(-1.6, 2.4, -2.5);
+    scene.add(rimLight);
+
+    const rimWarm = new THREE.DirectionalLight(0xf97316, 1.05);
+    rimWarm.position.set(2.1, 2.0, -2.1);
+    scene.add(rimWarm);
+
+    const stageGroup = new THREE.Group();
+    scene.add(stageGroup);
+
+    const muzzleLight = new THREE.PointLight(0xff6b1a, 0, 6.2, 1.45);
+    muzzleLight.position.set(0.1, 1.32, 1.15);
+    stageGroup.add(muzzleLight);
+
+    const pivot = new THREE.Group();
+    stageGroup.add(pivot);
+
+    let model: THREE.Object3D | null = null;
+    let mixer: THREE.AnimationMixer | null = null;
+    const actions = new Map<ClipRole, THREE.AnimationAction>();
+    let activeAction: THREE.AnimationAction | null = null;
+    let appliedRole: ClipRole | null = null;
+    let baseY = 0;
+
+    // Locomoção 3D real: marcha longa em uma direção (~12s) antes de virar suavemente em 3D para o outro lado!
+    let posX = 0;
+    let posZ = 0;
+    let locoDir = 1;
+    let locoYaw = 1.12;
+    let legElapsed = 6.0;
+    let currentOrbit = 0;
+    let camZCur = baseCamZ;
+    let camRecoil = 0;
+
+    const switchRole = (role: ClipRole) => {
+      appliedRole = role;
+      const next = actions.get(role) ?? actions.get("walk") ?? actions.get("idle") ?? null;
+      if (!next) return;
+      if (activeAction && activeAction !== next) {
+        next.reset();
+        next.enabled = true;
+        next.setEffectiveTimeScale(1);
+        next.setEffectiveWeight(1);
+        next.play();
+        activeAction.crossFadeTo(next, 0.28, true);
+      } else if (!activeAction) {
+        next.reset();
+        next.play();
+      }
+      activeAction = next;
+    };
+
+    const loader = new GLTFLoader();
+    loader.load(
+      avatar.modelUrl,
+      (gltf) => {
+        if (disposed) {
+          disposeSceneObject(gltf.scene);
+          return;
+        }
+        const root = gltf.scene;
+        root.traverse((node) => {
+          const m = node as THREE.Mesh;
+          if (m.isMesh) {
+            m.frustumCulled = false;
+            if (m.material) {
+              const mats = Array.isArray(m.material) ? m.material : [m.material];
+              for (const mat of mats) {
+                const std = mat as THREE.MeshStandardMaterial;
+                if ("envMapIntensity" in std) {
+                  std.envMapIntensity = 0.9;
+                }
+                // Preserva paletas 1D de modelos voxel (ex.: 256x1) sem borramento bilinear!
+                const mapImg = std.map?.image as { height?: number } | undefined;
+                if (std.map && mapImg && typeof mapImg.height === "number" && mapImg.height <= 4) {
+                  std.map.magFilter = THREE.NearestFilter;
+                  std.map.minFilter = THREE.NearestFilter;
+                  std.map.generateMipmaps = false;
+                  std.map.needsUpdate = true;
+                }
+              }
+            }
+          }
+        });
+
+        pivot.add(root);
+        model = root;
+
+        // 1. Configura o AnimationMixer e aplica o frame 0 de repouso ANTES de medir a altura!
+        //    Assim, esqueletos com _rootJoint rotacionado (ex.: Doom Eternal) já ficam em pé na medição.
+        const clips = gltf.animations || [];
+        if (clips.length > 0) {
+          mixer = new THREE.AnimationMixer(root);
+          (Object.keys(CLIP_PATTERNS) as ClipRole[]).forEach((role) => {
+            const clip = clips.find((c) => CLIP_PATTERNS[role].some((re) => re.test(c.name)));
+            if (clip) {
+              const act = mixer!.clipAction(clip);
+              act.setLoop(THREE.LoopRepeat, Infinity);
+              actions.set(role, act);
+            }
+          });
+          if (!actions.has("idle") && clips[0]) {
+            actions.set("idle", mixer.clipAction(clips[0]));
+          }
+          const refAct = actions.get("idle") ?? actions.get("walk") ?? Array.from(actions.values())[0];
+          if (refAct) {
+            refAct.reset();
+            refAct.play();
+            mixer.update(0);
+          }
+        }
+
+        // 2. Mede a bounding box REAL pós-skinning e normaliza para 1.80m com botas exatamente em Y=0!
+        const box = computeSkinnedBounds(root);
+        const dim = new THREE.Vector3();
+        box.getSize(dim);
+        const sc = dim.y > 0.01 ? 1.80 / dim.y : 1;
+        root.scale.multiplyScalar(sc);
+
+        const box2 = computeSkinnedBounds(root);
+        const center2 = new THREE.Vector3();
+        box2.getCenter(center2);
+        root.position.x -= center2.x;
+        root.position.z -= center2.z;
+        root.position.y -= box2.min.y;
+        baseY = root.position.y;
+
+        if (mixer) {
+          mixer.stopAllAction();
+          activeAction = null;
+          switchRole(roleRef.current);
+        }
+      },
+      undefined,
+      () => {
+        if (!disposed) setFallback(true);
+      }
+    );
+
+    const clock = new THREE.Clock();
+    const boundX = 0.42;
+
+    const tick = (now: number) => {
+      if (disposed) return;
+      rafId = window.requestAnimationFrame(tick);
+      if (document.hidden) return;
+
+      const dt = Math.min(0.05, clock.getDelta());
+      const t = now * 0.001;
+      const role = roleRef.current;
+
+      if (role !== appliedRole && mixer) {
+        switchRole(role);
+      }
+
+      if (mixer) {
+        mixer.update(dt);
+      } else if (model) {
+        const amp = role === "run" ? 0.055 : role === "walk" ? 0.028 : 0.012;
+        const freq = role === "run" ? 10 : role === "walk" ? 6 : 2.2;
+        model.position.y = baseY + Math.abs(Math.sin(t * freq)) * amp;
+      }
+
+      // Locomoção 3D longa em uma direção (~12s andando / ~6s correndo) seguida de giro 3D suave pela frente!
+      if (role === "walk" || role === "run") {
+        const legDuration = role === "run" ? 6.0 : 12.0;
+        const desiredYaw = locoDir > 0 ? 1.12 : -1.12;
+        let err = ((desiredYaw - locoYaw + Math.PI) % (Math.PI * 2)) - Math.PI;
+        if (err < -Math.PI) err += Math.PI * 2;
+        const turnBrake = Math.max(0.10, Math.cos(Math.min(Math.abs(err), Math.PI * 0.48)));
+
+        // Só avança o tempo da perna quando já virou para a nova direção
+        if (Math.abs(err) < 0.35) {
+          legElapsed += dt;
+        }
+        const progress = Math.min(1, legElapsed / legDuration);
+        const targetX = locoDir > 0 ? -boundX + 2 * boundX * progress : boundX - 2 * boundX * progress;
+        posX += (targetX - posX) * Math.min(1, dt * 3.5 * turnBrake);
+
+        if (legElapsed >= legDuration) {
+          legElapsed = 0;
+          locoDir = -locoDir;
+        }
+
+        const targetZ = Math.sin((posX / boundX) * Math.PI * 0.65) * 0.06;
+        posZ += (targetZ - posZ) * Math.min(1, dt * 3.0);
+        locoYaw = lerpAngle(locoYaw, desiredYaw, Math.min(1, dt * (role === "run" ? 4.2 : 2.8)));
+      } else {
+        // Centraliza suavemente e gira em 3D para encarar o usuário ou ângulo de disparo
+        legElapsed = 0;
+        posX += (0 - posX) * Math.min(1, dt * 4.2);
+        const targetZ = role === "shoot" ? 0.04 : 0;
+        posZ += (targetZ - posZ) * Math.min(1, dt * 4.2);
+        const desiredYaw = role === "shoot" ? -0.44 : role === "alert" ? 0.30 : 0.16;
+        locoYaw = lerpAngle(locoYaw, desiredYaw, Math.min(1, dt * 5.2));
+      }
+
+      pivot.position.set(posX, 0, posZ);
+      pivot.rotation.y = locoYaw;
+
+      currentOrbit += (userOrbitRef.current - currentOrbit) * Math.min(1, dt * 7.0);
+      stageGroup.rotation.y = currentOrbit;
+
+      // Afasta levemente a câmera no disparo para enquadrar 100% da Super Shotgun + clarão 3D
+      const targetCamZ = role === "shoot" ? baseCamZ + 0.48 : baseCamZ;
+      camZCur += (targetCamZ - camZCur) * Math.min(1, dt * 5.0);
+
+      if (role === "shoot") {
+        const dur = activeAction?.getClip()?.duration || 1.25;
+        const phase = activeAction ? (activeAction.time % dur) / dur : (t % 1.25) / 1.25;
+        const flash = phase >= 0.12 && phase <= 0.27 ? Math.sin(((phase - 0.12) / 0.15) * Math.PI) : 0;
+        const fwdX = Math.sin(locoYaw);
+        const fwdZ = Math.cos(locoYaw);
+        muzzleLight.position.set(posX + fwdX * 1.1, 1.32, posZ + fwdZ * 1.1);
+        muzzleLight.intensity = flash * 22;
+        camRecoil = Math.max(camRecoil * Math.exp(-dt * 12), flash * 0.075);
+      } else {
+        muzzleLight.intensity = 0;
+        camRecoil *= Math.exp(-dt * 12);
+      }
+
+      camera.position.set(posX * 0.15, baseCamY + camRecoil * 0.4, camZCur + camRecoil);
+      camera.lookAt(posX * 0.2, baseLookY, 0);
+
+      renderer.render(scene, camera);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+
+    return () => {
+      disposed = true;
+      window.cancelAnimationFrame(rafId);
+      if (mixer) mixer.stopAllAction();
+      disposeSceneObject(model);
+      envRT.dispose();
+      pmrem.dispose();
+      renderer.dispose();
+    };
+  }, [avatar.modelUrl, avatar.primaryColor, avatar.cameraY, avatar.cameraZ, avatar.lookAtY, size]);
+
+  if (fallback) {
+    if (avatar.thumbUrl) {
+      return (
+        <img
+          src={avatar.thumbUrl}
+          width={size}
+          height={size}
+          alt={avatar.name}
+          draggable={false}
+          className="avatar-svg avatar-sprite"
+        />
+      );
+    }
+    return (
+      <span
+        className="avatar-3d-fallback"
+        style={{ width: size, height: size, borderColor: avatar.primaryColor }}
+        data-testid="avatar-3d-fallback"
+      >
+        3D
+      </span>
+    );
+  }
+
+  return (
+    <canvas
+      ref={canvasRef}
+      width={size}
+      height={size}
+      className={`avatar-svg avatar-glb-canvas${interactive ? " interactive" : ""}`}
+      data-testid="avatar-glb-canvas"
+      title={interactive ? "Arraste para girar o modelo 3D · Duplo clique centraliza" : undefined}
+      style={{ width: size, height: size }}
+      onPointerDown={
+        interactive
+          ? (e) => {
+              e.stopPropagation();
+              dragRef.current = {
+                active: true,
+                startX: e.clientX,
+                startOrbit: userOrbitRef.current,
+              };
+              e.currentTarget.setPointerCapture?.(e.pointerId);
+            }
+          : undefined
+      }
+      onPointerMove={
+        interactive
+          ? (e) => {
+              if (!dragRef.current.active) return;
+              userOrbitRef.current = dragRef.current.startOrbit + (e.clientX - dragRef.current.startX) * 0.015;
+            }
+          : undefined
+      }
+      onPointerUp={
+        interactive
+          ? (e) => {
+              dragRef.current.active = false;
+              e.currentTarget.releasePointerCapture?.(e.pointerId);
+            }
+          : undefined
+      }
+      onDoubleClick={
+        interactive
+          ? (e) => {
+              e.stopPropagation();
+              userOrbitRef.current = 0;
+            }
+          : undefined
+      }
+    />
+  );
+};

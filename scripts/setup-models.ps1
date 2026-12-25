@@ -1,6 +1,6 @@
 $ErrorActionPreference = "Stop"
 
-$ModelsDir = if ($env:SMARTAR_MODELS_DIR) { $env:SMARTAR_MODELS_DIR } else { Join-Path $HOME ".smartar\models" }
+$ModelsDir = if ($env:ASMONUX_ASSIS_MODELS_DIR) { $env:ASMONUX_ASSIS_MODELS_DIR } else { Join-Path $HOME ".asmonux.assis\models" }
 New-Item -ItemType Directory -Force -Path $ModelsDir | Out-Null
 
 $LlmFile = Join-Path $ModelsDir "Qwen2.5-1.5B-Instruct-Q4_K_M.gguf"

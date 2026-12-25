@@ -15,7 +15,7 @@ pub async fn fetch_safe_web_page(raw_url: &str) -> Result<CollectedWebPage, Stri
 
     let client = Client::builder()
         .timeout(Duration::from_secs(4))
-        .user_agent("SmartarWidget/0.1 (SafeOfflineAssistant)")
+        .user_agent("AsmonuxAssisWidget/0.1 (SafeOfflineAssistant)")
         .redirect(reqwest::redirect::Policy::limited(3))
         .build()
         .map_err(|e| e.to_string())?;

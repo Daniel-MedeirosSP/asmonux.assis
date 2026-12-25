@@ -1,4 +1,4 @@
-# SPEC — Smartar (Cross-Platform Offline Desktop AI Widget)
+# SPEC — Asmonux.Assis (Cross-Platform Offline Desktop AI Widget)
 
 ## 1. Why (Por que existe)
 Usuários precisam de um assistente desktop leve, sempre acessível em modo widget, capaz de agir em menos de 5 segundos sobre aplicativos locais (Word, Excel, PowerPoint, Terminal, janelas abertas e navegador), realizar pesquisas seguras na internet, sintetizar dados de páginas web em diagramas Mermaid exportáveis e conversar por texto e voz **100% offline** com LLM local de até **2 GB** controlada por chave **Liga/Desliga (On-Demand)**.

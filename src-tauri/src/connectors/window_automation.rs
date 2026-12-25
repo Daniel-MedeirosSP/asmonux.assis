@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "linux")]
+use super::app_catalog::{desktop_process_hints, installed_apps, open_installed_app};
 use super::app_catalog::{normalize, rank_by};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -97,28 +99,38 @@ pub fn list_open_windows() -> Result<Vec<OpenWindowInfo>, String> {
 
     #[cfg(target_os = "linux")]
     {
-        let out = Command::new("wmctrl")
-            .arg("-l")
-            .output()
-            .map_err(|_| "Instale 'wmctrl' (X11) ou use o BrowserBridge para leitura de janelas no Linux/Wayland.".to_string())?;
-        if !out.status.success() {
-            return Err(String::from_utf8_lossy(&out.stderr).to_string());
-        }
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        let items = stdout
-            .lines()
-            .filter_map(|line| {
-                let cols: Vec<&str> = line.splitn(4, char::is_whitespace).collect();
-                let title = cols.get(3).unwrap_or(&"").trim().to_string();
-                if title.is_empty() {
-                    None
-                } else {
-                    Some(OpenWindowInfo {
-                        app_name: "Window".to_string(),
-                        window_title: title,
-                        os_platform: "linux".to_string(),
+        if let Ok(out) = Command::new("wmctrl").arg("-l").output() {
+            if out.status.success() {
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                let items: Vec<OpenWindowInfo> = stdout
+                    .lines()
+                    .filter_map(|line| {
+                        let cols: Vec<&str> = line.splitn(4, char::is_whitespace).collect();
+                        let title = cols.get(3).unwrap_or(&"").trim().to_string();
+                        if title.is_empty() {
+                            None
+                        } else {
+                            Some(OpenWindowInfo {
+                                app_name: "Window".to_string(),
+                                window_title: title,
+                                os_platform: "linux".to_string(),
+                            })
+                        }
                     })
+                    .collect();
+                if !items.is_empty() {
+                    return Ok(items);
                 }
+            }
+        }
+        // Fallback nativo para Wayland / Linux sem wmctrl: correlaciona processos ativos com o catálogo de apps.
+        let running = list_running_apps_linux_native();
+        let items = running
+            .into_iter()
+            .map(|a| OpenWindowInfo {
+                app_name: a.name,
+                window_title: String::new(),
+                os_platform: "linux".to_string(),
             })
             .collect();
         return Ok(items);
@@ -187,7 +199,11 @@ pub struct RunningApp {
 const CLOSE_MIN: u32 = 55;
 const CLOSE_SUGGEST_MIN: u32 = 30;
 const QUIT_WAIT: Duration = Duration::from_millis(2500);
-const PROTECTED: &[&str] = &["finder", "dock", "systemuiserver", "loginwindow", "explorer", "smartar"];
+const PROTECTED: &[&str] = &[
+    "finder", "dock", "systemuiserver", "loginwindow", "explorer",
+    "gnome-shell", "systemd", "dbus-daemon", "xwayland", "mutter", "pipewire", "wireplumber",
+    "asmonux-assis", "asmonux.assis",
+];
 
 /// Asks a running app to quit, like choosing "Sair" in its menu: it can still ask to save
 /// unsaved work. Never force-kills.
@@ -244,14 +260,14 @@ fn pick_close_target<'a>(query: &str, apps: &'a [RunningApp]) -> Result<&'a Runn
     }
     if app.pid == std::process::id() || PROTECTED.contains(&normalize(&app.name).as_str()) {
         return Err(format!(
-            "Não vou fechar o app {}: ele faz parte do sistema ou do próprio Smartar.",
+            "Não vou fechar o app {}: ele faz parte do sistema ou do próprio Asmonux.Assis.",
             app.name
         ));
     }
     Ok(app)
 }
 
-/// Running apps that have a UI (not background agents), without the Smartar itself.
+/// Running apps that have a UI (not background agents), without Asmonux.Assis itself.
 pub fn running_apps() -> Result<Vec<RunningApp>, String> {
     let own = std::process::id();
     Ok(list_running_apps()?.into_iter().filter(|a| a.pid != own).collect())
@@ -282,7 +298,7 @@ fn request_quit(app: &RunningApp) -> Result<(), String> {
     let err = String::from_utf8_lossy(&out.stderr);
     if err.contains("-1743") {
         return Err(format!(
-            "O macOS bloqueou o pedido. Permita que o Smartar controle o {} em Ajustes do Sistema → Privacidade e Segurança → Automação.",
+            "O macOS bloqueou o pedido. Permita que o Asmonux.Assis controle o {} em Ajustes do Sistema → Privacidade e Segurança → Automação.",
             app.name
         ));
     }
@@ -351,39 +367,112 @@ fn is_running(pid: u32) -> bool {
 
 #[cfg(target_os = "linux")]
 fn list_running_apps() -> Result<Vec<RunningApp>, String> {
-    let out = Command::new("wmctrl")
-        .arg("-lp")
-        .output()
-        .map_err(|_| "Instale 'wmctrl' (X11) para listar e fechar janelas no Linux.".to_string())?;
-    if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).to_string());
+    if let Ok(out) = Command::new("wmctrl").arg("-lp").output() {
+        if out.status.success() {
+            let mut apps: Vec<RunningApp> = Vec::new();
+            for line in String::from_utf8_lossy(&out.stdout).lines() {
+                let cols: Vec<&str> = line.split_whitespace().collect();
+                let (Some(id), Some(pid)) = (cols.first(), cols.get(2).and_then(|p| p.parse::<u32>().ok())) else {
+                    continue;
+                };
+                if pid == 0 {
+                    continue;
+                }
+                if let Some(app) = apps.iter_mut().find(|a| a.pid == pid) {
+                    app.handle.push(id.to_string());
+                    continue;
+                }
+                let name = std::fs::read_to_string(format!("/proc/{}/comm", pid))
+                    .map(|n| n.trim().to_string())
+                    .unwrap_or_else(|_| cols.get(4..).map(|t| t.join(" ")).unwrap_or_default());
+                apps.push(RunningApp { name, pid, handle: vec![id.to_string()] });
+            }
+            if !apps.is_empty() {
+                return Ok(apps);
+            }
+        }
     }
-    let mut apps: Vec<RunningApp> = Vec::new();
-    for line in String::from_utf8_lossy(&out.stdout).lines() {
-        let cols: Vec<&str> = line.split_whitespace().collect();
-        let (Some(id), Some(pid)) = (cols.first(), cols.get(2).and_then(|p| p.parse::<u32>().ok())) else {
+    Ok(list_running_apps_linux_native())
+}
+
+/// Detecta apps desktop em execução no Linux/Wayland (sem exigir `wmctrl`), cruzando `sysinfo` com o catálogo `.desktop`.
+#[cfg(target_os = "linux")]
+fn list_running_apps_linux_native() -> Vec<RunningApp> {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
+
+    let catalog = installed_apps().unwrap_or_default();
+    let app_hints: Vec<(String, Vec<String>)> = catalog
+        .iter()
+        .map(|a| (a.name.clone(), desktop_process_hints(a)))
+        .collect();
+
+    let mut sys = System::new();
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing().with_exe(sysinfo::UpdateKind::OnlyIfNotSet),
+    );
+
+    let own_pid = std::process::id();
+    let mut found: Vec<RunningApp> = Vec::new();
+
+    for (pid, proc_) in sys.processes() {
+        let p = pid.as_u32();
+        if p == own_pid {
+            continue;
+        }
+        let comm = proc_.name().to_string_lossy().to_lowercase();
+        let exe_base = proc_
+            .exe()
+            .and_then(|e| e.file_name())
+            .map(|n| n.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        if comm.is_empty() || PROTECTED.iter().any(|pr| *pr == comm || *pr == exe_base) {
+            continue;
+        }
+        // Evita processos de serviço/daemon de fundo
+        if comm.ends_with('d') && matches!(comm.as_str(), "systemd" | "snapd" | "dockerd" | "containerd" | "gvfsd" | "at-spi-bus-launcher" | "xdg-desktop-portal") {
+            continue;
+        }
+        let matched = app_hints.iter().find(|(_, hints)| {
+            hints.iter().any(|h| {
+                !h.is_empty()
+                    && (h == &comm
+                        || (!exe_base.is_empty() && h == &exe_base)
+                        || (h.len() >= 4 && !exe_base.is_empty() && exe_base.starts_with(h)))
+            })
+        });
+        let Some((display_name, _)) = matched else {
             continue;
         };
-        if pid == 0 {
-            continue;
+        if let Some(existing) = found.iter_mut().find(|a| a.name == *display_name) {
+            existing.handle.push(format!("pid:{}", p));
+        } else {
+            found.push(RunningApp {
+                name: display_name.clone(),
+                pid: p,
+                handle: vec![format!("pid:{}", p)],
+            });
         }
-        if let Some(app) = apps.iter_mut().find(|a| a.pid == pid) {
-            app.handle.push(id.to_string());
-            continue;
-        }
-        let name = std::fs::read_to_string(format!("/proc/{}/comm", pid))
-            .map(|n| n.trim().to_string())
-            .unwrap_or_else(|_| cols.get(4..).map(|t| t.join(" ")).unwrap_or_default());
-        apps.push(RunningApp { name, pid, handle: vec![id.to_string()] });
     }
-    Ok(apps)
+    found.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    found
 }
 
 #[cfg(target_os = "linux")]
 fn request_quit(app: &RunningApp) -> Result<(), String> {
-    // Fecha cada janela como o botão X: o app ainda pode perguntar se quer salvar.
-    for id in &app.handle {
-        Command::new("wmctrl").args(["-i", "-c", id]).status().map_err(|e| e.to_string())?;
+    // Se veio do wmctrl (window id), fecha a janela; se veio da detecção nativa Wayland (`pid:...`), envia SIGTERM limpo.
+    let mut used_pid = false;
+    for h in &app.handle {
+        if let Some(pid_str) = h.strip_prefix("pid:") {
+            used_pid = true;
+            let _ = Command::new("kill").args(["-TERM", pid_str]).status();
+        } else {
+            Command::new("wmctrl").args(["-i", "-c", h]).status().map_err(|e| e.to_string())?;
+        }
+    }
+    if !used_pid && app.handle.is_empty() {
+        let _ = Command::new("kill").args(["-TERM", &app.pid.to_string()]).status();
     }
     Ok(())
 }
@@ -468,14 +557,16 @@ pub fn focus_application(app_name: &str) -> Result<String, String> {
 
     #[cfg(target_os = "linux")]
     {
-        let out = Command::new("wmctrl")
-            .args(["-a", &clean])
-            .output()
-            .map_err(|e| e.to_string())?;
-        if out.status.success() {
-            return Ok(format!("Janela '{}' focada.", clean));
+        if let Ok(out) = Command::new("wmctrl").args(["-a", &clean]).output() {
+            if out.status.success() {
+                return Ok(format!("Janela '{}' focada.", clean));
+            }
         }
-        return Err(String::from_utf8_lossy(&out.stderr).to_string());
+        // No Wayland/GNOME, reativar o .desktop traz a janela já aberta para frente.
+        if let Ok(Some(name)) = open_installed_app(&clean) {
+            return Ok(format!("Aplicativo '{}' focado.", name));
+        }
+        return Err(format!("Não consegui focar a janela '{}'.", clean));
     }
 }
 

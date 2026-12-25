@@ -1,15 +1,15 @@
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
-  name: smartar
-  title: Smartar — Cross-Platform Offline AI Widget
+  name: asmonux.assis
+  title: Asmonux.Assis — Cross-Platform Offline AI Widget
   description: >
     Assistente desktop cross-platform (Windows, macOS e Linux) em Rust + Tauri v2 + React/TS,
     com LLM local <= 2 GB controlada por chave on-demand, voz STT/TTS 100% offline,
     conectores multi-SO, extensões Chrome/Edge/Firefox/Safari, proteção Web Política B e Mermaid.
   annotations:
     backstage.io/techdocs-ref: dir:.
-    github.com/project-slug: igor-pompeo1/smartar
+    github.com/project-slug: Daniel-MedeirosSP/asmonux.assis
   tags:
     - rust
     - tauri

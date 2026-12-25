@@ -219,9 +219,9 @@ mod tests {
         assert!(read_x.preview_text.contains("Rust"));
 
         let docx_path = dir.path().join("nota.docx");
-        write_minimal_docx(&docx_path, &["Relatorio Smartar".into()]).unwrap();
+        write_minimal_docx(&docx_path, &["Relatorio Asmonux.Assis".into()]).unwrap();
         let read_d = read_office_document(&docx_path).unwrap();
         assert_eq!(read_d.format, "docx");
-        assert!(read_d.preview_text.contains("Relatorio Smartar"));
+        assert!(read_d.preview_text.contains("Relatorio Asmonux.Assis"));
     }
 }

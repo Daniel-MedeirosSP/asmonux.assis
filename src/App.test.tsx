@@ -33,7 +33,7 @@ const openPanel = async () => {
   fireEvent.click(screen.getByRole("button", { name: "Abrir painel completo" }));
 };
 
-describe("Smartar Widget UI", () => {
+describe("Asmonux.Assis Widget UI", () => {
   beforeEach(() => {
     mockInvoke.mockReset();
     mockInvoke.mockImplementation((cmd: string, args?: Record<string, unknown>) => {

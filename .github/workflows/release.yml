@@ -1,0 +1,127 @@
+name: Release Installers (macOS / Linux / Windows)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to attach installers to (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-installers:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x64
+            os: ubuntu-22.04
+            runtime_target: linux-x64
+            rust_target: x86_64-unknown-linux-gnu
+            tauri_args: ""
+          - name: windows-x64
+            os: windows-latest
+            runtime_target: win32-x64
+            rust_target: x86_64-pc-windows-msvc
+            tauri_args: ""
+          - name: macos-arm64
+            os: macos-latest
+            runtime_target: darwin-arm64
+            rust_target: aarch64-apple-darwin
+            tauri_args: "--target aarch64-apple-darwin"
+          - name: macos-x64
+            os: macos-latest
+            runtime_target: darwin-x64
+            rust_target: x86_64-apple-darwin
+            tauri_args: "--target x86_64-apple-darwin"
+
+    name: Build (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux Tauri system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libasound2-dev \
+            rpm
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Run frontend unit tests
+        run: npm test
+
+      - name: Fetch native offline runtimes (llama-server + sherpa-onnx)
+        run: |
+          node scripts/fetch-llama.mjs ${{ matrix.runtime_target }}
+          node scripts/fetch-sherpa.mjs ${{ matrix.runtime_target }}
+
+      - name: Build Tauri installers (${{ matrix.name }})
+        run: npx tauri build --config src-tauri/tauri.bundle.conf.json ${{ matrix.tauri_args }}
+
+      - name: Upload installers to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          FILES=()
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            FILES+=(
+              src-tauri/target/release/bundle/deb/*.deb
+              src-tauri/target/release/bundle/rpm/*.rpm
+              src-tauri/target/release/bundle/appimage/*.AppImage
+            )
+          elif [ "${{ runner.os }}" = "Windows" ]; then
+            FILES+=(
+              src-tauri/target/release/bundle/msi/*.msi
+              src-tauri/target/release/bundle/nsis/*-setup.exe
+            )
+          else
+            FILES+=(
+              src-tauri/target/${{ matrix.rust_target }}/release/bundle/dmg/*.dmg
+            )
+          fi
+
+          if [ ${#FILES[@]} -eq 0 ]; then
+            echo "No installer artifacts found!"
+            find src-tauri/target -maxdepth 5 -type f
+            exit 1
+          fi
+
+          echo "Uploading ${#FILES[@]} file(s) to release ${RELEASE_TAG}:"
+          printf '  - %s\n' "${FILES[@]}"
+
+          if ! gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            gh release create "${RELEASE_TAG}" --title "Asmonux.Assis ${RELEASE_TAG}" --notes "Automated cross-platform installers build."
+          fi
+          gh release upload "${RELEASE_TAG}" "${FILES[@]}" --clobber

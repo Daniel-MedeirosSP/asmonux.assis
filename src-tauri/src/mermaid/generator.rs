@@ -158,7 +158,7 @@ pub fn export_mermaid_file(
             fs::write(target_path, mermaid_code).map_err(|e| e.to_string())?;
         }
         ExportFormat::Md => {
-            let md = format!("# Diagrama Smartar\n\n```mermaid\n{}\n```\n", mermaid_code);
+            let md = format!("# Diagrama Asmonux.Assis\n\n```mermaid\n{}\n```\n", mermaid_code);
             fs::write(target_path, md).map_err(|e| e.to_string())?;
         }
         ExportFormat::Svg => {

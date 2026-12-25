@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Smartar",
+  "productName": "Asmonux.Assis",
   "version": "0.1.0",
-  "identifier": "com.smartar.widget",
+  "identifier": "com.asmonux.assis",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -13,21 +13,21 @@
     "windows": [
       {
         "label": "main",
-        "title": "Smartar",
+        "title": "Asmonux.Assis",
         "width": 208,
         "height": 208,
         "resizable": false,
         "maximizable": false,
-        "alwaysOnTop": true,
+        "alwaysOnTop": false,
         "decorations": false,
         "transparent": true,
         "shadow": false,
-        "skipTaskbar": true,
+        "skipTaskbar": false,
         "acceptFirstMouse": true
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' http://127.0.0.1:*"
+      "csp": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' blob: data: http://127.0.0.1:*"
     }
   },
   "bundle": {
@@ -42,8 +42,8 @@
     ],
     "category": "Productivity",
     "shortDescription": "Assistente de desktop com IA local e offline",
-    "longDescription": "Smartar é um assistente de desktop que roda uma IA no próprio computador: abre e fecha aplicativos, mostra memória e CPU, gera diagramas e conversa sem enviar dados para a internet.",
-    "copyright": "© 2026 Smartar",
+    "longDescription": "Asmonux.Assis é um assistente de desktop que roda uma IA no próprio computador: abre e fecha aplicativos, mostra memória e CPU, gera diagramas e conversa sem enviar dados para a internet.",
+    "copyright": "© 2026 Asmonux.Assis",
     "macOS": {
       "minimumSystemVersion": "13.3",
       "signingIdentity": "-",

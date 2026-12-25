@@ -4,19 +4,19 @@
   const statusEl = document.getElementById("status");
   const sendBtn = document.getElementById("send");
 
-  api.storage?.local?.get(["smartarToken"], (res) => {
-    if (res && res.smartarToken) {
-      tokenInput.value = res.smartarToken;
+  api.storage?.local?.get(["asmonuxAssisToken"], (res) => {
+    if (res && res.asmonuxAssisToken) {
+      tokenInput.value = res.asmonuxAssisToken;
     }
   });
 
   sendBtn.addEventListener("click", async () => {
     const token = tokenInput.value.trim();
     if (!token) {
-      statusEl.textContent = "Informe o token de ~/.smartar/config.json";
+      statusEl.textContent = "Informe o token de ~/.asmonux.assis/config.json";
       return;
     }
-    api.storage?.local?.set({ smartarToken: token });
+    api.storage?.local?.set({ asmonuxAssisToken: token });
 
     api.tabs.query({ active: true, currentWindow: true }, async (tabs) => {
       const tab = tabs && tabs[0];
@@ -27,7 +27,7 @@
       try {
         const results = await api.scripting.executeScript({
           target: { tabId: tab.id },
-          func: () => (globalThis.__SMARTAR_COLLECT_PAGE__ ? globalThis.__SMARTAR_COLLECT_PAGE__() : null),
+          func: () => (globalThis.__ASMONUX_ASSIS_COLLECT_PAGE__ ? globalThis.__ASMONUX_ASSIS_COLLECT_PAGE__() : null),
         });
         const payload = results && results[0] && results[0].result;
         if (!payload) {
@@ -38,7 +38,7 @@
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            "X-Smartar-Token": token,
+            "X-Asmonux-Assis-Token": token,
           },
           body: JSON.stringify({
             browser: navigator.userAgent.includes("Edg/")
@@ -51,7 +51,7 @@
             ...payload,
           }),
         });
-        statusEl.textContent = resp.ok ? "Aba enviada ao Smartar!" : `Erro HTTP ${resp.status}`;
+        statusEl.textContent = resp.ok ? "Aba enviada ao Asmonux.Assis!" : `Erro HTTP ${resp.status}`;
       } catch (err) {
         statusEl.textContent = `Falha: ${err}`;
       }

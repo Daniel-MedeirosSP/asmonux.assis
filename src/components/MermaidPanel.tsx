@@ -25,7 +25,7 @@ export const MermaidPanel: React.FC<MermaidPanelProps> = ({ output, onExport }) 
     let active = true;
     const renderDiagram = async () => {
       try {
-        const id = `smartar-mmd-${Date.now()}`;
+        const id = `asmonux-assis-mmd-${Date.now()}`;
         const mermaid = await loadMermaid();
         const { svg } = await mermaid.render(id, output.mermaid_code);
         if (active) {

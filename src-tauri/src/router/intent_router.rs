@@ -1,13 +1,25 @@
+use crate::connectors::asmonux::AsmonuxAction;
+use crate::connectors::calendar::CalendarAction;
+use crate::connectors::timers::{classify_timer_action, TimerAction};
+use crate::math_eval::try_evaluate_math_batch;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FastIntent {
     SystemTelemetry,
+    CurrentDateTime,
+    Timer { action: TimerAction },
+    MathCalculation { expression: String },
+    Calendar { action: CalendarAction },
+    Asmonux { action: AsmonuxAction },
+    OpenDefaultBrowser,
     OpenTarget { target: String },
     CloseApp { target: String },
     WebSearchPrompt { query: String },
     ListOpenWindows,
+    ListInstalledApps,
+    DetectSystemAndApps { refresh: bool, filter: Option<String> },
     QueryFileMemory { query: String },
     CollectAndMermaid { url: Option<String>, use_active_tab: bool },
     TerminalCommand { command: String },
@@ -23,6 +35,33 @@ pub fn classify_intent(input: &str) -> FastIntent {
     // 0. Close a running app ("feche o Excel"): starts with the verb, so it can't clash with the rest.
     if let Some(target) = verb_request(trimmed, CLOSE_VERBS) {
         return FastIntent::CloseApp { target };
+    }
+
+    // 0b. Instant offline math calculation (single or batch: "2+2", "2+2; 15*4", "soma 10 e 20", "15% de 200")
+    if try_evaluate_math_batch(trimmed).is_some() {
+        return FastIntent::MathCalculation {
+            expression: trimmed.to_string(),
+        };
+    }
+
+    // 0b1. Current date/time ("que horas são?", "que dia é hoje?", "hora atual")
+    if is_datetime_query(&lower) {
+        return FastIntent::CurrentDateTime;
+    }
+
+    // 0b1b. Countdown timers and alarms ("alarme para 10 minutos", "me avise em 5 min", "cancelar alarme")
+    if let Some(action) = classify_timer_action(trimmed, &lower) {
+        return FastIntent::Timer { action };
+    }
+
+    // 0b2. Calendar actions (open calendar, add appointment, list appointments)
+    if let Some(action) = classify_calendar_action(trimmed, &lower) {
+        return FastIntent::Calendar { action };
+    }
+
+    // 0c. Native Asmonux ecosystem actions (PZZ Tools, envars GUI/TUI, Painel do Hermes, Asmosys, hwcheck, status)
+    if let Some(action) = classify_asmonux_action(&lower) {
+        return FastIntent::Asmonux { action };
     }
 
     // 1. Collect page / Top 10 / Mermaid diagram
@@ -99,6 +138,32 @@ pub fn classify_intent(input: &str) -> FastIntent {
         return FastIntent::ListOpenWindows;
     }
 
+    // 4b. Detect OS + rescan/list callable installed apps (with optional category filter)
+    if let Some((refresh, filter)) = classify_detect_system_and_apps(&lower) {
+        return FastIntent::DetectSystemAndApps { refresh, filter };
+    }
+
+    // 4c. List installed apps/tools
+    if contains_any(
+        &lower,
+        &[
+            "aplicativos instalados",
+            "apps instalados",
+            "programas instalados",
+            "ferramentas instaladas",
+            "listar aplicativos",
+            "listar apps",
+            "listar ferramentas",
+            "listar programas",
+            "o que tem instalado",
+            "o que esta instalado",
+            "o que está instalado",
+            "quais ferramentas",
+        ],
+    ) {
+        return FastIntent::ListInstalledApps;
+    }
+
     // 5. Web search (must prompt user for search engines)
     for prefix in [
         "pesquisar na internet ",
@@ -122,14 +187,29 @@ pub fn classify_intent(input: &str) -> FastIntent {
         }
     }
 
-    // 6. Terminal command execution
+    // 6. Terminal / Shell command execution ("shell ls -la", "$ df -h", "rodar no shell uptime", "bash: uname -a")
     for prefix in [
         "rodar comando ",
         "executar comando ",
+        "rodar no shell ",
+        "executar no shell ",
+        "rodar no terminal ",
+        "executar no terminal ",
+        "usar no shell ",
+        "comando no shell ",
+        "comando shell ",
+        "comando:",
+        "comando ",
         "terminal:",
         "shell:",
+        "bash:",
+        "sh:",
         "cmd:",
         "powershell:",
+        "shell ",
+        "bash ",
+        "$ ",
+        "> ",
     ] {
         if lower.starts_with(prefix) {
             let command = trimmed[prefix.len()..].trim().to_string();
@@ -137,6 +217,11 @@ pub fn classify_intent(input: &str) -> FastIntent {
                 return FastIntent::TerminalCommand { command };
             }
         }
+    }
+
+    // 6b. Direct default browser request ("internet", "navegador", "abrir internet", "abra o navegador padrão")
+    if is_default_browser_request(&lower) {
+        return FastIntent::OpenDefaultBrowser;
     }
 
     // 7. Open app or file ("abra o Excel", "pode abrir a calculadora pra mim?")
@@ -151,15 +236,23 @@ const POLITE: &[&str] = &[
     "por favor", "por gentileza", "você pode", "voce pode", "você poderia", "voce poderia",
     "poderia", "pode", "consegue", "eu quero", "quero", "preciso", "gostaria de",
 ];
-const OPEN_VERBS: &[&str] = &["abrir", "abra", "abre", "iniciar", "inicie", "inicia", "open", "launch"];
+const OPEN_VERBS: &[&str] = &[
+    "abrir", "abra", "abre",
+    "iniciar", "inicie", "inicia",
+    "rodar", "rode", "roda",
+    "executar", "execute", "executa",
+    "chamar", "chame", "chama",
+    "lancar", "lançar", "lance",
+    "open", "launch", "start", "run",
+];
 const CLOSE_VERBS: &[&str] = &[
     "fechar", "feche", "fecha", "encerrar", "encerre", "encerra", "finalizar", "finalize", "finaliza",
     "sair do", "sair da", "saia do", "saia da", "quit", "close",
 ];
-// Artigos e tipos que vêm antes do nome ("o app", "a planilha").
+// Artigos e tipos que vêm antes do nome ("o app", "a ferramenta", "a planilha").
 const OPEN_FILLERS: &[&str] = &[
     "pra mim", "para mim", "o", "a", "os", "as", "the", "meu", "minha", "aplicativo", "app",
-    "programa", "planilha", "arquivo", "documento", "apresentação", "apresentacao",
+    "programa", "ferramenta", "software", "planilha", "arquivo", "documento", "apresentação", "apresentacao",
 ];
 const OPEN_TRAILERS: &[&str] = &["por favor", "pra mim", "para mim", "agora"];
 
@@ -207,6 +300,337 @@ fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
 fn strip_suffix_ci<'a>(s: &'a str, suffix: &str) -> Option<&'a str> {
     let at = s.len().checked_sub(suffix.len())?;
     (s.is_char_boundary(at) && s[at..].to_lowercase() == suffix).then(|| &s[..at])
+}
+
+fn classify_calendar_action(trimmed: &str, lower: &str) -> Option<CalendarAction> {
+    // Listar compromissos / ver agenda
+    if contains_any(
+        lower,
+        &[
+            "meus compromissos",
+            "listar compromissos",
+            "ver compromissos",
+            "quais compromissos",
+            "proximos compromissos",
+            "próximos compromissos",
+            "compromissos de hoje",
+            "compromissos da semana",
+            "minha agenda",
+            "ver agenda",
+        ],
+    ) {
+        return Some(CalendarAction::ListEvents);
+    }
+
+    // Adicionar / agendar / marcar compromisso ou evento
+    let is_add = contains_any(
+        lower,
+        &[
+            "adicionar compromisso",
+            "adiciona compromisso",
+            "adicionar evento",
+            "adicionar no calendario",
+            "adicionar no calendário",
+            "criar compromisso",
+            "criar evento",
+            "novo compromisso",
+            "novo evento",
+            "agendar ",
+            "marcar compromisso",
+            "marcar evento",
+            "marcar reuniao",
+            "marcar reunião",
+            "marcar na agenda",
+            "marcar no calendario",
+            "marcar no calendário",
+            "lembrete ",
+        ],
+    );
+    if is_add {
+        return Some(CalendarAction::AddEvent {
+            raw_text: trimmed.to_string(),
+        });
+    }
+
+    // Abrir calendário diretamente ("calendário", "agenda", "abrir calendário", "abra a agenda")
+    let clean = lower.trim().trim_end_matches(['?', '!', '.', ',', ' ']).trim();
+    if matches!(clean, "calendario" | "calendário" | "agenda") {
+        return Some(CalendarAction::OpenCalendar { date: None });
+    }
+    if let Some(target) = verb_request(clean, OPEN_VERBS) {
+        let t = target.to_lowercase();
+        if matches!(t.as_str(), "calendario" | "calendário" | "agenda" | "calendar") {
+            return Some(CalendarAction::OpenCalendar { date: None });
+        }
+    }
+    None
+}
+
+fn is_default_browser_request(lower: &str) -> bool {
+    let cleaned = lower
+        .trim()
+        .trim_end_matches(['?', '!', '.', ',', ' '])
+        .trim();
+    if matches!(
+        cleaned,
+        "internet"
+            | "navegador"
+            | "navegador padrao"
+            | "navegador padrão"
+            | "navegador web"
+            | "browser"
+            | "default browser"
+    ) {
+        return true;
+    }
+    if let Some(target) = verb_request(cleaned, OPEN_VERBS) {
+        let t = target.to_lowercase();
+        if matches!(
+            t.as_str(),
+            "internet"
+                | "navegador"
+                | "navegador padrao"
+                | "navegador padrão"
+                | "navegador web"
+                | "browser"
+                | "default browser"
+        ) {
+            return true;
+        }
+    }
+    false
+}
+
+fn classify_detect_system_and_apps(lower: &str) -> Option<(bool, Option<String>)> {
+    if contains_any(
+        lower,
+        &[
+            "detectar sistema",
+            "detectar so",
+            "detectar s.o",
+            "analisar sistema",
+            "analisar aplicativos",
+            "escanear aplicativos",
+            "escanear apps",
+            "recarregar aplicativos",
+            "recarregar apps",
+            "atualizar aplicativos",
+            "atualizar lista de apps",
+            "qual meu sistema",
+            "qual o meu sistema",
+            "qual meu so",
+            "qual meu s.o",
+            "informacoes do sistema",
+            "informações do sistema",
+        ],
+    ) {
+        return Some((true, None));
+    }
+
+    // Filtros por categoria ("quais navegadores instalados?", "quais apps de desenvolvimento?")
+    let asks_apps = contains_any(lower, &["quais ", "listar ", "que ", "mostrar "])
+        && contains_any(lower, &["app", "aplicativo", "ferramenta", "programa", "navegador", "jogo"]);
+    if asks_apps {
+        for (kw, cat) in [
+            ("desenvolvimento", "Desenvolvimento"),
+            ("dev", "Desenvolvimento"),
+            ("navegador", "Navegadores"),
+            ("browser", "Navegadores"),
+            ("escritorio", "Escritório"),
+            ("escritório", "Escritório"),
+            ("midia", "Mídia & 3D"),
+            ("mídia", "Mídia & 3D"),
+            ("3d", "Mídia & 3D"),
+            ("jogo", "Jogos"),
+            ("comunicacao", "Comunicação"),
+            ("comunicação", "Comunicação"),
+            ("utilitario", "Sistema & Utilitários"),
+            ("utilitário", "Sistema & Utilitários"),
+        ] {
+            if lower.contains(kw) {
+                return Some((false, Some(cat.to_string())));
+            }
+        }
+    }
+    None
+}
+
+fn classify_asmonux_action(lower: &str) -> Option<AsmonuxAction> {
+    // Perguntas conceituais ("o que é o envars?", "como funciona o pzz tools?") vão para o LLM com contexto Asmonux!
+    if contains_any(
+        lower,
+        &[
+            "o que e ",
+            "o que é ",
+            "como funciona",
+            "para que serve",
+            "pra que serve",
+            "explique ",
+            "me fale sobre",
+            "como usar",
+            "como configurar",
+        ],
+    ) {
+        return None;
+    }
+
+    // Status completo do ecossistema Asmonux
+    if contains_any(
+        lower,
+        &[
+            "status do asmonux",
+            "ecossistema asmonux",
+            "aplicacoes asmonux",
+            "aplicações asmonux",
+            "apps do asmonux",
+            "apps asmonux",
+            "ferramentas asmonux",
+            "ferramentas do asmonux",
+        ],
+    ) {
+        return Some(AsmonuxAction::Status);
+    }
+
+    // envars (TUI no terminal ou GUI)
+    if lower.contains("envars")
+        || contains_any(lower, &["variaveis de ambiente", "variáveis de ambiente"])
+    {
+        if lower.contains("tui") || lower.contains("terminal") {
+            return Some(AsmonuxAction::OpenEnvarsTui);
+        }
+        return Some(AsmonuxAction::OpenEnvarsGui);
+    }
+
+    // PZZ Tools (status de config ou abertura direta)
+    if lower.contains("pzz") || contains_any(lower, &["diagnostico de rede", "diagnóstico de rede"]) {
+        if contains_any(lower, &["status", "config", "alvos", "dominios", "domínios"]) {
+            return Some(AsmonuxAction::PzzStatus);
+        }
+        return Some(AsmonuxAction::OpenPzzTools);
+    }
+
+    // Painel do Hermes & Hermes Agent
+    if lower.contains("hermes") {
+        if lower.contains("dashboard") {
+            return Some(AsmonuxAction::OpenHermesDashboard);
+        }
+        if contains_any(lower, &["extensoes", "extensões", "plugin", "plugins", "skills"]) {
+            return Some(AsmonuxAction::OpenHermesPanel {
+                tab: Some("extensoes".to_string()),
+            });
+        }
+        if contains_any(lower, &["seguranca", "segurança", "approvals"]) {
+            return Some(AsmonuxAction::OpenHermesPanel {
+                tab: Some("seguranca".to_string()),
+            });
+        }
+        if contains_any(lower, &["ferramentas", "voz", "toolsets"]) {
+            return Some(AsmonuxAction::OpenHermesPanel {
+                tab: Some("ferramentas".to_string()),
+            });
+        }
+        if lower.contains("painel") || lower.contains("geral") || lower.contains("config") {
+            let tab = if lower.contains("geral") {
+                Some("geral".to_string())
+            } else {
+                None
+            };
+            return Some(AsmonuxAction::OpenHermesPanel { tab });
+        }
+        if contains_any(lower, &["abrir", "abra", "abre", "iniciar", "inicie", "rodar", "rode", "chame", "terminal"]) {
+            return Some(AsmonuxAction::OpenHermesAgent);
+        }
+    }
+
+    // Asmosys Companion Electron
+    if lower.contains("asmosys")
+        && contains_any(
+            lower,
+            &["abrir", "abra", "abre", "iniciar", "inicie", "rodar", "rode", "chame", "executar", "execute", "start", "open"],
+        )
+    {
+        return Some(AsmonuxAction::OpenAsmosys);
+    }
+
+    // Hardware check e atualização do Asmonux OS
+    if contains_any(lower, &["hwcheck", "checar hardware asmonux", "verificar hardware asmonux"]) {
+        return Some(AsmonuxAction::HardwareCheck);
+    }
+    if contains_any(lower, &["asmonux-update", "asmonux update", "atualizar asmonux"]) {
+        return Some(AsmonuxAction::UpdateGuide);
+    }
+
+    None
+}
+
+fn is_datetime_query(lower: &str) -> bool {
+    let trimmed = lower.trim().trim_end_matches(|c: char| matches!(c, '?' | '!' | '.'));
+    if matches!(
+        trimmed,
+        "horas"
+            | "hora"
+            | "hora atual"
+            | "que horas"
+            | "que horas sao"
+            | "que horas são"
+            | "que hora e"
+            | "que hora é"
+            | "que dia e hoje"
+            | "que dia é hoje"
+            | "data de hoje"
+            | "data atual"
+            | "data e hora"
+            | "time"
+            | "what time is it"
+            | "current time"
+            | "what day is today"
+            | "what is today's date"
+            | "date and time"
+            | "que hora es"
+            | "qué hora es"
+            | "que dia es hoy"
+            | "qué día es hoy"
+            | "fecha y hora"
+    ) {
+        return true;
+    }
+    contains_any(
+        lower,
+        &[
+            "que horas são",
+            "que horas sao",
+            "que hora é",
+            "que hora e",
+            "qual a hora",
+            "qual é a hora",
+            "qual e a hora",
+            "me diz as horas",
+            "me diga as horas",
+            "me fala as horas",
+            "horas agora",
+            "hora agora",
+            "hora atual",
+            "que dia é hoje",
+            "que dia e hoje",
+            "qual a data de hoje",
+            "qual é a data",
+            "qual e a data",
+            "data e hora atual",
+            "what time is it",
+            "tell me the time",
+            "current time",
+            "what's the time",
+            "whats the time",
+            "what day is today",
+            "today's date",
+            "qué hora es",
+            "que hora es",
+            "qué día es hoy",
+            "que dia es hoy",
+            "hora actual",
+            "fecha de hoy",
+        ],
+    )
 }
 
 fn contains_any(text: &str, patterns: &[&str]) -> bool {
@@ -277,6 +701,98 @@ mod tests {
         assert_eq!(open("você pode iniciar o Google Chrome por favor").as_deref(), Some("Google Chrome"));
         assert_eq!(open("abrir aplicativo Ajustes do Sistema").as_deref(), Some("Ajustes do Sistema"));
         assert_eq!(open("open Terminal").as_deref(), Some("Terminal"));
+        assert_eq!(open("rode o Blender").as_deref(), Some("Blender"));
+        assert_eq!(open("execute a ferramenta DBeaver").as_deref(), Some("DBeaver"));
+        assert_eq!(open("chame a calculadora").as_deref(), Some("calculadora"));
+        assert_eq!(classify_intent("quais ferramentas instaladas?"), FastIntent::ListInstalledApps);
+        assert_eq!(classify_intent("listar aplicativos"), FastIntent::ListInstalledApps);
+        assert_eq!(
+            classify_intent("rodar comando ls -la"),
+            FastIntent::TerminalCommand { command: "ls -la".to_string() }
+        );
+        assert_eq!(
+            classify_intent("2+2"),
+            FastIntent::MathCalculation { expression: "2+2".to_string() }
+        );
+        assert_eq!(
+            classify_intent("quanto é 15% de 200?"),
+            FastIntent::MathCalculation { expression: "quanto é 15% de 200?".to_string() }
+        );
+        assert_eq!(
+            classify_intent("status do asmonux"),
+            FastIntent::Asmonux { action: AsmonuxAction::Status }
+        );
+        assert_eq!(
+            classify_intent("abrir envars tui"),
+            FastIntent::Asmonux { action: AsmonuxAction::OpenEnvarsTui }
+        );
+        assert_eq!(
+            classify_intent("abrir painel do hermes extensões"),
+            FastIntent::Asmonux { action: AsmonuxAction::OpenHermesPanel { tab: Some("extensoes".to_string()) } }
+        );
+        assert_eq!(
+            classify_intent("abrir asmosys"),
+            FastIntent::Asmonux { action: AsmonuxAction::OpenAsmosys }
+        );
+        assert_eq!(
+            classify_intent("o que é o envars?"),
+            FastIntent::ConversationalLlm
+        );
+        assert_eq!(
+            classify_intent("como funciona o pzz tools?"),
+            FastIntent::ConversationalLlm
+        );
+        assert_eq!(
+            classify_intent("detectar sistema e apps"),
+            FastIntent::DetectSystemAndApps { refresh: true, filter: None }
+        );
+        assert_eq!(
+            classify_intent("recarregar aplicativos"),
+            FastIntent::DetectSystemAndApps { refresh: true, filter: None }
+        );
+        assert_eq!(
+            classify_intent("quais apps de desenvolvimento?"),
+            FastIntent::DetectSystemAndApps {
+                refresh: false,
+                filter: Some("Desenvolvimento".to_string())
+            }
+        );
+        assert_eq!(classify_intent("internet"), FastIntent::OpenDefaultBrowser);
+        assert_eq!(classify_intent("abrir internet"), FastIntent::OpenDefaultBrowser);
+        assert_eq!(classify_intent("abra o navegador padrão"), FastIntent::OpenDefaultBrowser);
+        assert_eq!(classify_intent("navegador"), FastIntent::OpenDefaultBrowser);
+        assert_eq!(
+            classify_intent("abrir calendário"),
+            FastIntent::Calendar { action: CalendarAction::OpenCalendar { date: None } }
+        );
+        assert_eq!(
+            classify_intent("calendário"),
+            FastIntent::Calendar { action: CalendarAction::OpenCalendar { date: None } }
+        );
+        assert_eq!(
+            classify_intent("adicionar compromisso Reunião amanhã às 14h"),
+            FastIntent::Calendar {
+                action: CalendarAction::AddEvent {
+                    raw_text: "adicionar compromisso Reunião amanhã às 14h".to_string()
+                }
+            }
+        );
+        assert_eq!(
+            classify_intent("meus compromissos"),
+            FastIntent::Calendar { action: CalendarAction::ListEvents }
+        );
+        assert_eq!(
+            classify_intent("shell ls -la"),
+            FastIntent::TerminalCommand { command: "ls -la".to_string() }
+        );
+        assert_eq!(
+            classify_intent("$ df -h"),
+            FastIntent::TerminalCommand { command: "df -h".to_string() }
+        );
+        assert_eq!(
+            classify_intent("rodar no shell uptime"),
+            FastIntent::TerminalCommand { command: "uptime".to_string() }
+        );
         // Busca e terminal continuam com prioridade; "abertos" não é pedido para abrir.
         assert_eq!(
             classify_intent("abra o navegador e pesquise por gatos"),

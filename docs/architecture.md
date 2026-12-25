@@ -1,6 +1,6 @@
 # Arquitetura & Diagramas
 
-O Smartar segue o **Caminho A (Rust + Tauri v2 + React 19 / TypeScript)** para combinar latência determinística no backend nativo com renderização leve de diagramas **Mermaid** e avatares SVG na interface WebView do sistema operacional.
+O Asmonux.Assis segue o **Caminho A (Rust + Tauri v2 + React 19 / TypeScript)** para combinar latência determinística no backend nativo com renderização leve de diagramas **Mermaid** e avatares SVG na interface WebView do sistema operacional.
 
 ## Topologia Modular
 
@@ -29,7 +29,7 @@ flowchart TB
         OFF["Office OOXML (xlsx / docx / pptx)"]
         TRM["Terminal (zsh / bash / cmd / pwsh + HITL)"]
         WIN["Window Automation (macOS / Windows / Linux)"]
-        BRG["BrowserBridge (127.0.0.1:47891 + X-Smartar-Token)"]
+        BRG["BrowserBridge (127.0.0.1:47891 + X-Asmonux-Assis-Token)"]
     end
 
     UI <--> CORE

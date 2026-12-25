@@ -1,7 +1,7 @@
-site_name: Smartar — Offline AI Desktop Widget
-site_description: Documentação Docs-as-Code & TechDocs do Smartar (Rust + Tauri v2 + React/TypeScript).
-repo_url: https://ibm.ghe.com/igor-pompeo1/smartar
-repo_name: igor-pompeo1/smartar
+site_name: Asmonux.Assis — Offline AI Desktop Widget
+site_description: Documentação Docs-as-Code & TechDocs do Asmonux.Assis (Rust + Tauri v2 + React/TypeScript).
+repo_url: https://github.com/Daniel-MedeirosSP/asmonux.assis
+repo_name: Daniel-MedeirosSP/asmonux.assis
 
 theme:
   name: material

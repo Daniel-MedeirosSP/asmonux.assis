@@ -41,7 +41,7 @@ if (fs.existsSync(path.join(outDir, exe)) && fs.readFileSync(stampFile, "utf8").
 const name = `llama-${LLAMA_BUILD}-bin-${asset.file}`;
 const url = `https://github.com/ggml-org/llama.cpp/releases/download/${LLAMA_BUILD}/${name}`;
 // Arquivo baixado fica numa pasta nova e vazia, fora do repositório.
-const work = fs.mkdtempSync(path.join(os.tmpdir(), "smartar-llama-"));
+const work = fs.mkdtempSync(path.join(os.tmpdir(), "asmonux-assis-llama-"));
 try {
   console.log(`[llama] baixando ${name}…`);
   const resp = await fetch(url);

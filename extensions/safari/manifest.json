@@ -1,13 +1,13 @@
 {
   "manifest_version": 3,
-  "name": "Smartar Bridge (Safari)",
+  "name": "Asmonux.Assis Bridge (Safari)",
   "version": "0.1.0",
-  "description": "Conecta abas abertas do Safari ao Smartar Widget local (macOS).",
+  "description": "Conecta abas abertas do Safari ao Asmonux.Assis Widget local (macOS).",
   "permissions": ["activeTab", "scripting", "storage"],
   "host_permissions": ["http://127.0.0.1:47891/*"],
   "action": {
     "default_popup": "popup.html",
-    "default_title": "Smartar Bridge"
+    "default_title": "Asmonux.Assis Bridge"
   },
   "content_scripts": [
     {

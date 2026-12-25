@@ -1,6 +1,6 @@
 # Segurança (Política B) & Privacidade
 
-O Smartar opera sob o princípio **Offline-First & Zero-Trust Local**, aplicando defesa em profundidade em todas as fronteiras com rede externa, sistema de arquivos e terminal.
+O Asmonux.Assis opera sob o princípio **Offline-First & Zero-Trust Local**, aplicando defesa em profundidade em todas as fronteiras com rede externa, sistema de arquivos e terminal.
 
 ## 1. Política B de Segurança Web (`src-tauri/src/safety/`)
 
@@ -27,5 +27,5 @@ flowchart TD
 ## 2. Segurança de Terminal & BrowserBridge
 
 - **Terminal (`terminal.rs`):** comandos são classificados em `SafeReadOnly`, `RequiresConfirmation` (exige aprovação explícita HITL no widget) ou `BlockedDangerous` (bloqueio permanente para comandos destrutivos como `rm -rf /`, `mkfs`, `format c:`).
-- **BrowserBridge (`browser_bridge.rs`):** escuta exclusivamente em `127.0.0.1:47891` e exige o cabeçalho `X-Smartar-Token` (UUID v4 gerado em `~/.smartar/config.json`).
+- **BrowserBridge (`browser_bridge.rs`):** escuta exclusivamente em `127.0.0.1:47891` e exige o cabeçalho `X-Asmonux-Assis-Token` (UUID v4 gerado em `~/.asmonux.assis/config.json`).
 - **Logs Auditáveis:** todo bloqueio de segurança é registrado paralelamente em `logs/errors.txt` sem contaminar a memória conversacional de `logs/interactions.txt`.

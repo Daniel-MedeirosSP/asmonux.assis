@@ -71,12 +71,12 @@ export function resizeAnchored(current: Rect, size: Size, anchor: Anchor, area: 
   );
 }
 
-/** Posição inicial do avatar: canto inferior direito da área útil do monitor. */
+/** Posição inicial do avatar: canto superior direito da área útil do monitor. */
 export function dockedRect(size: Size, area: Rect, margin = DOCK_MARGIN): Rect {
   return clampToArea(
     {
       x: area.x + area.width - size.width - margin,
-      y: area.y + area.height - size.height - margin,
+      y: area.y + margin,
       ...size,
     },
     area
@@ -153,7 +153,7 @@ export function applyWindowMode(
         await win.setMinSize(new LogicalSize(PANEL_MIN_SIZE.width, PANEL_MIN_SIZE.height));
       }
     } catch (err) {
-      console.warn("[smartar] não foi possível ajustar a janela:", err);
+      console.warn("[asmonux.assis] não foi possível ajustar a janela:", err);
     }
   });
   return pending;

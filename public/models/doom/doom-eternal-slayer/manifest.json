@@ -1,0 +1,22 @@
+{
+  "id": "doom-eternal-slayer",
+  "name": "Doom Eternal Slayer",
+  "subtitle": "Praetor Suit PBR · Doomblade · Super Shotgun (Almoço)",
+  "accent": "#22c55e",
+  "builtin": true,
+  "modelFile": "model.glb",
+  "thumbFile": "thumb.png",
+  "targetHeight": 1.85,
+  "cameraY": 1.12,
+  "cameraZ": 2.48,
+  "lookAtY": 1.02,
+  "animations": {
+    "idle": "idle",
+    "walk": "walk",
+    "run": "run",
+    "thinking": "thinking",
+    "talking": "talking",
+    "alert": "alert",
+    "shoot": "shoot"
+  }
+}

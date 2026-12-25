@@ -1,0 +1,22 @@
+{
+  "id": "doom-slayer-classic",
+  "name": "Doom Slayer Classic",
+  "subtitle": "Clássico Retrô · Shotgun (Almoço) · 7 comportamentos",
+  "accent": "#4ade80",
+  "builtin": true,
+  "modelFile": "model.glb",
+  "thumbFile": "thumb.png",
+  "targetHeight": 1.85,
+  "cameraY": 1.1,
+  "cameraZ": 2.45,
+  "lookAtY": 0.98,
+  "animations": {
+    "idle": "idle",
+    "walk": "walk",
+    "run": "run",
+    "thinking": "thinking",
+    "talking": "talking",
+    "alert": "alert",
+    "shoot": "shoot"
+  }
+}

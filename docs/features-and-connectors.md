@@ -19,7 +19,7 @@ Antes de acionar a LLM local, o roteador em `src-tauri/src/router/intent_router.
 | **Terminal Controlado** | `terminal.rs` | Execução em `zsh`/`bash`/`cmd`/`pwsh` com gate HITL para comandos mutáveis |
 | **Automação de Janelas** | `window_automation.rs` | Listagem e foco de janelas (`osascript` macOS, PowerShell Win32, `wmctrl` Linux) |
 | **Coletor Web** | `web_collector.rs` | Fetch HTTP seguro validado pelo `WebGuard` + sanitização HTML |
-| **BrowserBridge** | `browser_bridge.rs` | Servidor local `127.0.0.1:47891` autenticado por `X-Smartar-Token` |
+| **BrowserBridge** | `browser_bridge.rs` | Servidor local `127.0.0.1:47891` autenticado por `X-Asmonux-Assis-Token` |
 
 ## 3. Extensões dos 4 Navegadores (`extensions/`)
 

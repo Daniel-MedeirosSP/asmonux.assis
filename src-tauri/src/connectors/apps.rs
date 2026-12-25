@@ -3,7 +3,7 @@ use std::path::Path;
 use std::process::Command;
 use sysinfo::System;
 
-use super::app_catalog::{open_installed_app, similar_app_names};
+use super::app_catalog::{normalize, open_default_browser, open_installed_app, similar_app_names};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TelemetrySnapshot {
@@ -85,8 +85,15 @@ pub fn open_target(target: &str) -> Result<String, String> {
     let is_existing_path = Path::new(&expanded).exists();
     let is_url = trimmed.starts_with("http://") || trimmed.starts_with("https://");
 
-    // Apps instalados primeiro: aceita o nome em português, parte do nome ou erro de digitação.
+    // "internet" / "navegador" / "navegador padrão" / "browser" sempre abrem o navegador padrão real do S.O.!
     if !is_existing_path && !is_url {
+        let norm = normalize(trimmed);
+        if matches!(
+            norm.as_str(),
+            "internet" | "navegador" | "navegador padrao" | "navegador web" | "browser" | "default browser"
+        ) {
+            return open_default_browser();
+        }
         if let Some(name) = open_installed_app(trimmed)? {
             return Ok(format!("Abrindo {}.", name));
         }
@@ -239,7 +246,7 @@ fn map_friendly_app_name(input: &str) -> &str {
 
     #[cfg(target_os = "linux")]
     {
-        if lower.contains("excel") || lower.contains("calc") {
+        if lower.contains("excel") || lower.contains("calc") || lower.contains("planilha") {
             return "libreoffice";
         }
         if lower.contains("word") || lower.contains("writer") {
@@ -249,13 +256,28 @@ fn map_friendly_app_name(input: &str) -> &str {
             return "libreoffice";
         }
         if lower.contains("chrome") {
-            return "google-chrome";
+            return "google-chrome-stable";
         }
         if lower.contains("edge") {
             return "microsoft-edge";
         }
         if lower.contains("firefox") {
             return "firefox";
+        }
+        if lower.contains("vivaldi") {
+            return "vivaldi-stable";
+        }
+        if lower.contains("vscode") || lower.contains("vs code") {
+            return "code";
+        }
+        if lower.contains("calculadora") {
+            return "gnome-calculator";
+        }
+        if lower.contains("terminal") {
+            return "gnome-terminal";
+        }
+        if lower.contains("arquivos") || lower.contains("nautilus") {
+            return "nautilus";
         }
         return input;
     }

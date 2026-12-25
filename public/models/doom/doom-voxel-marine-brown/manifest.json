@@ -1,0 +1,22 @@
+{
+  "id": "doom-voxel-marine-brown",
+  "name": "Voxel Marine Comando",
+  "subtitle": "Doom Voxel · Shotgun (Almoço) · 7 comportamentos",
+  "accent": "#f59e0b",
+  "builtin": true,
+  "modelFile": "model.glb",
+  "thumbFile": "thumb.png",
+  "targetHeight": 1.85,
+  "cameraY": 1.1,
+  "cameraZ": 2.6,
+  "lookAtY": 0.96,
+  "animations": {
+    "idle": "idle",
+    "walk": "walk",
+    "run": "run",
+    "thinking": "thinking",
+    "talking": "talking",
+    "alert": "alert",
+    "shoot": "shoot"
+  }
+}

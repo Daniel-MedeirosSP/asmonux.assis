@@ -13,6 +13,8 @@ const FILTERS: { id: QuickAction; name: string; Icon: LucideIcon }[] = [
 interface QuickBoxProps {
   /** Aviso/progresso do download da IA, mostrado acima do campo. */
   setup?: React.ReactNode;
+  /** Contadores/alarmes ativos em tempo real. */
+  timers?: React.ReactNode;
   value: string;
   onChange: (value: string) => void;
   onSubmit: () => void;
@@ -31,6 +33,7 @@ interface QuickBoxProps {
  */
 export const QuickBox: React.FC<QuickBoxProps> = ({
   setup,
+  timers,
   value,
   onChange,
   onSubmit,
@@ -104,6 +107,8 @@ export const QuickBox: React.FC<QuickBoxProps> = ({
         <Maximize2 size={12} aria-hidden="true" />
       </button>
     </div>
+
+    {timers}
 
     {(busy || reply) && (
       <div className="quick-box-output" aria-live="polite">

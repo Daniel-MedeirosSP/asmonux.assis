@@ -39,7 +39,13 @@ pub fn classify_command_risk(command: &str) -> CommandRisk {
 
     let safe_prefixes = [
         "ls", "dir", "pwd", "whoami", "date", "echo ", "cat ", "head ", "tail ",
-        "uname", "df ", "free", "ps ", "git status", "git log", "which ", "where ",
+        "uname", "uptime", "hostname", "id", "nproc", "arch", "lsb_release",
+        "df", "du ", "free", "ps", "lsblk", "lscpu", "sensors", "ip ", "ss ",
+        "env", "printenv", "which ", "where ", "find ",
+        "git status", "git log", "git branch", "git diff",
+        "flatpak list", "snap list", "systemctl status", "docker ps", "podman ps",
+        "ipconfig", "systeminfo", "tasklist", "winget list", "get-childitem", "get-date", "get-process",
+        "python3 --version", "python --version", "node -v", "rustc --version", "cargo --version",
     ];
     let has_shell_chain = lower.contains("&&")
         || lower.contains(';')
@@ -101,7 +107,20 @@ fn select_shell(preferred: Option<&str>) -> (&'static str, Vec<&'static str>) {
         }
         return ("powershell", vec!["-NoProfile", "-Command"]);
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    {
+        if pref.contains("zsh") && std::path::Path::new("/usr/bin/zsh").is_file() {
+            return ("zsh", vec!["-c"]);
+        }
+        if pref.contains("pwsh") && std::path::Path::new("/usr/bin/pwsh").is_file() {
+            return ("pwsh", vec!["-NoProfile", "-Command"]);
+        }
+        if std::path::Path::new("/usr/bin/bash").is_file() || std::path::Path::new("/bin/bash").is_file() {
+            return ("bash", vec!["-c"]);
+        }
+        return ("sh", vec!["-c"]);
+    }
+    #[cfg(target_os = "macos")]
     {
         if pref.contains("bash") {
             return ("bash", vec!["-c"]);
@@ -129,7 +148,12 @@ mod tests {
             CommandRisk::RequiresConfirmation
         );
 
-        let err = execute_terminal_command("touch /tmp/smartar_test", None, false).unwrap_err();
+        let err = execute_terminal_command("touch /tmp/asmonux_assis_test", None, false).unwrap_err();
         assert_eq!(err, "CONFIRMATION_REQUIRED");
+
+        // Comando seguro read-only deve rodar diretamente no shell disponível do S.O. (bash no Linux!)
+        let res = execute_terminal_command("pwd", None, false).unwrap();
+        assert_eq!(res.exit_code, 0);
+        assert!(!res.stdout.is_empty());
     }
 }

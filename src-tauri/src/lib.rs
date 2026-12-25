@@ -1,8 +1,10 @@
 pub mod avatar;
 pub mod config;
 pub mod connectors;
+pub mod i18n;
 pub mod llm;
 pub mod logging;
+pub mod math_eval;
 pub mod memory;
 pub mod mermaid;
 pub mod model_installer;
@@ -13,16 +15,35 @@ pub mod voice;
 
 use avatar::{evaluate_mood, parse_llm_mood_tag, AvatarMood, MoodContext};
 use chrono::Utc;
-use config::{LlmPowerMode, SmartarConfig};
+use config::{LlmPowerMode, AsmonuxAssisConfig};
+use connectors::app_catalog::{installed_apps, open_bare_app_query, open_default_browser, InstalledApp};
 use connectors::apps::{collect_telemetry, open_target, TelemetrySnapshot};
+use connectors::asmonux::{
+    build_linux_asmonux_knowledge_context, execute_asmonux_action, inspect_asmonux_ecosystem,
+    AsmonuxEcosystemSnapshot,
+};
+use connectors::system_detector::{
+    build_dynamic_os_prompt_context, detect_os_and_apps as detect_system_profile,
+    format_environment_report, SystemEnvironmentProfile,
+};
 use connectors::browser_bridge::{BrowserBridgeState, BrowserTabSnapshot};
+use connectors::calendar::{
+    add_calendar_event, execute_calendar_action, list_calendar_events, open_system_calendar,
+    CalendarEvent,
+};
 use connectors::office::{read_office_document, write_minimal_docx, write_xlsx_rows, OfficeReadResult};
 use connectors::terminal::{execute_terminal_command, TerminalExecutionResult};
+use connectors::timers::{
+    default_alarm_label, format_current_datetime, format_duration_localized, secs_until_clock_time,
+    ActiveTimerSnapshot, TimerAction, TimerManager,
+};
+use i18n::{detect_system_locale, AppLocale, SystemLocaleInfo};
 use connectors::web_collector::fetch_safe_web_page;
 use connectors::window_automation::{
     close_application, focus_application, list_open_windows, list_running_app_names, OpenWindowInfo,
 };
 use config::DEFAULT_STT_MODEL_DIR;
+use llm::typed_action::build_typed_router_system_prompt;
 use llm::{LlmLifecycleManager, LlmStatusSnapshot};
 use model_installer::{InstallError, InstallJob, InstallProgress, ModelInstaller, LLM_MODEL, STT_MODEL};
 use logging::{DualAsyncLogger, ErrorLogEntry, FileActivity, InteractionLogEntry};
@@ -34,21 +55,23 @@ use mermaid::{
 use router::{classify_intent, FastIntent};
 use safety::{build_safe_search_url, validate_search_query, SearchEngine};
 use serde::{Deserialize, Serialize};
+use std::io::Write;
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tauri::{
     menu::{Menu, MenuItem},
-    tray::TrayIconBuilder,
-    Emitter, Manager, State,
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    Emitter, Manager, State, WindowEvent,
 };
 use tokio::sync::RwLock;
 use voice::stt::{self, transcribe_wav_bytes};
 use voice::tts::OfflineTtsEngine;
 
 pub struct AppState {
-    pub config: Arc<RwLock<SmartarConfig>>,
+    pub config: Arc<RwLock<AsmonuxAssisConfig>>,
     pub logger: DualAsyncLogger,
     pub llm: LlmLifecycleManager,
     pub tts: OfflineTtsEngine,
@@ -58,6 +81,9 @@ pub struct AppState {
     /// `sherpa-onnx-offline` embutido no instalador; usado só enquanto a config pede o motor
     /// padrão (fica fora do config.json, que continua portátil).
     pub bundled_stt_binary: Option<String>,
+    pub timers: TimerManager,
+    pub raising_flag: Arc<AtomicBool>,
+    pub system_locale: SystemLocaleInfo,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -74,7 +100,7 @@ pub struct ModelInstallStatus {
 
 /// Downloads the app manages: the default LLM and the Parakeet voice model. A custom model path in
 /// the config is left alone (nothing is downloaded for it).
-fn install_jobs(cfg: &SmartarConfig) -> Vec<InstallJob> {
+fn install_jobs(cfg: &AsmonuxAssisConfig) -> Vec<InstallJob> {
     let mut jobs = Vec::new();
     let llm_file = LLM_MODEL.files[0].file_name;
     if cfg.llm_model_path.file_name().and_then(|n| n.to_str()) == Some(llm_file) {
@@ -189,12 +215,12 @@ pub struct LogsSnapshot {
 }
 
 #[tauri::command]
-async fn get_config(state: State<'_, AppState>) -> Result<SmartarConfig, String> {
+async fn get_config(state: State<'_, AppState>) -> Result<AsmonuxAssisConfig, String> {
     Ok(state.config.read().await.clone())
 }
 
 #[tauri::command]
-async fn set_selected_avatar(state: State<'_, AppState>, avatar_id: String) -> Result<SmartarConfig, String> {
+async fn set_selected_avatar(state: State<'_, AppState>, avatar_id: String) -> Result<AsmonuxAssisConfig, String> {
     let mut cfg = state.config.write().await;
     cfg.selected_avatar = avatar_id;
     cfg.save().map_err(|e| e.to_string())?;
@@ -284,7 +310,9 @@ async fn send_message(
         policy_blocked: false,
     };
 
-    let intent = classify_intent(&trimmed);
+    let mut intent = classify_intent(&trimmed);
+    let mut llm_routed = false;
+    let mut llm_forced_confirmation = false;
     let mut files = FileActivity::default();
     let mut prompt_search_engines = None;
     let mut pending_terminal_command = None;
@@ -293,6 +321,7 @@ async fn send_message(
     let intent_label;
     let reply_text;
 
+    loop {
     match intent {
         FastIntent::SystemTelemetry => {
             intent_label = "system_telemetry".to_string();
@@ -312,6 +341,280 @@ async fn send_message(
                 top
             );
             state.consecutive_errors.store(0, Ordering::Relaxed);
+        }
+        FastIntent::CurrentDateTime => {
+            intent_label = "current_datetime".to_string();
+            reply_text = format_current_datetime(state.system_locale.locale);
+            state.consecutive_errors.store(0, Ordering::Relaxed);
+        }
+        FastIntent::Timer { action } => {
+            intent_label = "timer".to_string();
+            let locale = state.system_locale.locale;
+            let schedule_one = |dur_secs: u64, lbl: String| -> ActiveTimerSnapshot {
+                let app_fire = app.clone();
+                let raise_fire = state.raising_flag.clone();
+                let final_lbl = if lbl.trim().is_empty() {
+                    default_alarm_label(locale).to_string()
+                } else {
+                    lbl
+                };
+                state
+                    .timers
+                    .schedule(dur_secs, final_lbl, locale, move |ev, remaining| {
+                        let _ = app_fire.emit("timers-updated", &remaining);
+                        let _ = app_fire.emit("timer-fired", &ev);
+                        bring_window_to_front(&app_fire, &raise_fire);
+                    })
+            };
+
+            match action {
+                TimerAction::SetCountdown { duration_secs, label } => {
+                    let snap = schedule_one(duration_secs, label);
+                    let active = state.timers.list_active();
+                    let _ = app.emit("timers-updated", &active);
+                    let dur = format_duration_localized(snap.total_secs, locale);
+                    let total_active = active.len();
+                    reply_text = match locale {
+                        AppLocale::Pt => format!(
+                            "⏰ Alarme '{}' iniciado para {} (dispara às {}). Ativos agora: {}.",
+                            snap.label, dur, snap.fires_at_hm, total_active
+                        ),
+                        AppLocale::En => format!(
+                            "⏰ Alarm '{}' set for {} (fires at {}). Active alarms: {}.",
+                            snap.label, dur, snap.fires_at_hm, total_active
+                        ),
+                        AppLocale::Es => format!(
+                            "⏰ Alarma '{}' iniciada para {} (suena a las {}). Activas ahora: {}.",
+                            snap.label, dur, snap.fires_at_hm, total_active
+                        ),
+                    };
+                    state.consecutive_errors.store(0, Ordering::Relaxed);
+                }
+                TimerAction::SetClockAlarm { hour, minute, label } => {
+                    if let Some(secs) = secs_until_clock_time(hour, minute) {
+                        let snap = schedule_one(secs, label);
+                        let active = state.timers.list_active();
+                        let _ = app.emit("timers-updated", &active);
+                        let dur = format_duration_localized(secs, locale);
+                        let total_active = active.len();
+                        reply_text = match locale {
+                            AppLocale::Pt => format!(
+                                "⏰ Alarme '{}' agendado para {:02}:{:02} (daqui {}). Ativos agora: {}.",
+                                snap.label, hour, minute, dur, total_active
+                            ),
+                            AppLocale::En => format!(
+                                "⏰ Alarm '{}' scheduled for {:02}:{:02} (in {}). Active alarms: {}.",
+                                snap.label, hour, minute, dur, total_active
+                            ),
+                            AppLocale::Es => format!(
+                                "⏰ Alarma '{}' programada para las {:02}:{:02} (en {}). Activas ahora: {}.",
+                                snap.label, hour, minute, dur, total_active
+                            ),
+                        };
+                        state.consecutive_errors.store(0, Ordering::Relaxed);
+                    } else {
+                        reply_text = match locale {
+                            AppLocale::Pt => "Horário inválido para o alarme. Exemplo: 'alarme às 17:30' ou 'alarme para 10 minutos'.".to_string(),
+                            AppLocale::En => "Invalid alarm time. Example: 'alarm at 17:30' or 'alarm for 10 minutes'.".to_string(),
+                            AppLocale::Es => "Hora inválida para la alarma. Ejemplo: 'alarma a las 17:30' o 'alarma de 10 minutos'.".to_string(),
+                        };
+                    }
+                }
+                TimerAction::SetMany { items } => {
+                    let mut created_lines = Vec::new();
+                    for item in items {
+                        match item {
+                            TimerAction::SetCountdown { duration_secs, label } => {
+                                let snap = schedule_one(duration_secs, label);
+                                created_lines.push(format!(
+                                    "• {} — {} ({})",
+                                    snap.label,
+                                    format_duration_localized(snap.total_secs, locale),
+                                    snap.fires_at_hm
+                                ));
+                            }
+                            TimerAction::SetClockAlarm { hour, minute, label } => {
+                                if let Some(secs) = secs_until_clock_time(hour, minute) {
+                                    let snap = schedule_one(secs, label);
+                                    created_lines.push(format!(
+                                        "• {} — {:02}:{:02}",
+                                        snap.label, hour, minute
+                                    ));
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    let active = state.timers.list_active();
+                    let _ = app.emit("timers-updated", &active);
+                    let header = match locale {
+                        AppLocale::Pt => format!("⏰ {} alarmes iniciados (ativos agora: {}):", created_lines.len(), active.len()),
+                        AppLocale::En => format!("⏰ {} alarms started (active now: {}):", created_lines.len(), active.len()),
+                        AppLocale::Es => format!("⏰ {} alarmas iniciadas (activas ahora: {}):", created_lines.len(), active.len()),
+                    };
+                    reply_text = format!("{}\n{}", header, created_lines.join("\n"));
+                    state.consecutive_errors.store(0, Ordering::Relaxed);
+                }
+                TimerAction::ListTimers => {
+                    let active = state.timers.list_active();
+                    if active.is_empty() {
+                        reply_text = match locale {
+                            AppLocale::Pt => "Não há nenhum alarme ou contador ativo no momento.".to_string(),
+                            AppLocale::En => "There are no active alarms or timers right now.".to_string(),
+                            AppLocale::Es => "No hay ninguna alarma o temporizador activo ahora.".to_string(),
+                        };
+                    } else {
+                        let now_ms = Utc::now().timestamp_millis();
+                        let lines = active
+                            .iter()
+                            .map(|t| {
+                                let rem = ((t.fires_at_epoch_ms - now_ms).max(0) / 1000) as u64;
+                                let rem_txt = format_duration_localized(rem, locale);
+                                match locale {
+                                    AppLocale::Pt => format!("• {} — falta {} (às {})", t.label, rem_txt, t.fires_at_hm),
+                                    AppLocale::En => format!("• {} — {} left (at {})", t.label, rem_txt, t.fires_at_hm),
+                                    AppLocale::Es => format!("• {} — falta {} (a las {})", t.label, rem_txt, t.fires_at_hm),
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        let header = match locale {
+                            AppLocale::Pt => format!("Alarmes ativos ({}):", active.len()),
+                            AppLocale::En => format!("Active alarms ({}):", active.len()),
+                            AppLocale::Es => format!("Alarmas activas ({}):", active.len()),
+                        };
+                        reply_text = format!("{}\n{}", header, lines);
+                    }
+                    state.consecutive_errors.store(0, Ordering::Relaxed);
+                }
+                TimerAction::CancelAll => {
+                    let removed = state.timers.cancel_all();
+                    let _ = app.emit("timers-updated", Vec::<ActiveTimerSnapshot>::new());
+                    reply_text = match (locale, removed) {
+                        (AppLocale::Pt, 0) => "Não havia nenhum alarme ativo para cancelar.".to_string(),
+                        (AppLocale::Pt, 1) => "Alarme cancelado.".to_string(),
+                        (AppLocale::Pt, n) => format!("{} alarmes cancelados.", n),
+                        (AppLocale::En, 0) => "There were no active alarms to cancel.".to_string(),
+                        (AppLocale::En, 1) => "Alarm canceled.".to_string(),
+                        (AppLocale::En, n) => format!("{} alarms canceled.", n),
+                        (AppLocale::Es, 0) => "No había ninguna alarma activa para cancelar.".to_string(),
+                        (AppLocale::Es, 1) => "Alarma cancelada.".to_string(),
+                        (AppLocale::Es, n) => format!("{} alarmas canceladas.", n),
+                    };
+                    state.consecutive_errors.store(0, Ordering::Relaxed);
+                }
+                TimerAction::CancelMatching { query } => {
+                    let removed = state.timers.cancel_matching(&query);
+                    let active = state.timers.list_active();
+                    let _ = app.emit("timers-updated", &active);
+                    reply_text = if removed.is_empty() {
+                        match locale {
+                            AppLocale::Pt => format!("Nenhum alarme ativo correspondente a '{}'.", query),
+                            AppLocale::En => format!("No active alarm matching '{}'.", query),
+                            AppLocale::Es => format!("No hay ninguna alarma activa que coincida con '{}'.", query),
+                        }
+                    } else {
+                        match locale {
+                            AppLocale::Pt => format!("{} alarme(s) cancelado(s). Restam {} ativo(s).", removed.len(), active.len()),
+                            AppLocale::En => format!("{} alarm(s) canceled. {} still active.", removed.len(), active.len()),
+                            AppLocale::Es => format!("{} alarma(s) cancelada(s). Quedan {} activa(s).", removed.len(), active.len()),
+                        }
+                    };
+                    state.consecutive_errors.store(0, Ordering::Relaxed);
+                }
+            }
+        }
+        FastIntent::MathCalculation { expression } => {
+            intent_label = "math_calculation".to_string();
+            match math_eval::try_evaluate_math_batch(&expression) {
+                Some(Ok(evals)) => {
+                    if evals.len() == 1 {
+                        reply_text = format!("{} = {}", evals[0].expression, evals[0].formatted);
+                    } else {
+                        let lines: Vec<String> = evals
+                            .iter()
+                            .map(|ev| format!("• {} = {}", ev.expression, ev.formatted))
+                            .collect();
+                        reply_text = format!("Resultados:\n{}", lines.join("\n"));
+                    }
+                    state.consecutive_errors.store(0, Ordering::Relaxed);
+                }
+                Some(Err(err)) => {
+                    reply_text = err;
+                }
+                None => {
+                    reply_text = "Não consegui interpretar essa conta matemática.".to_string();
+                }
+            }
+        }
+        FastIntent::Calendar { action } => {
+            intent_label = "calendar".to_string();
+            let data_dir = state.config.read().await.data_dir.clone();
+            let act = action.clone();
+            let res = tauri::async_runtime::spawn_blocking(move || execute_calendar_action(&act, &data_dir))
+                .await
+                .map_err(|e| e.to_string())?;
+            match res {
+                Ok(msg) => {
+                    reply_text = msg;
+                    state.consecutive_errors.store(0, Ordering::Relaxed);
+                }
+                Err(err) => {
+                    let count = state.consecutive_errors.fetch_add(1, Ordering::Relaxed) + 1;
+                    mood_ctx.consecutive_errors = count;
+                    state.logger.log_error(ErrorLogEntry {
+                        timestamp: Utc::now(),
+                        failed_action: format!("calendar: {:?}", action),
+                        module: "connectors::calendar".to_string(),
+                        error_code: "CALENDAR_ERROR".to_string(),
+                        details: err.clone(),
+                    });
+                    reply_text = err;
+                }
+            }
+        }
+        FastIntent::Asmonux { action } => {
+            intent_label = "asmonux_ecosystem".to_string();
+            let act = action.clone();
+            let res = tauri::async_runtime::spawn_blocking(move || execute_asmonux_action(&act))
+                .await
+                .map_err(|e| e.to_string())?;
+            match res {
+                Ok(msg) => {
+                    reply_text = msg;
+                    state.consecutive_errors.store(0, Ordering::Relaxed);
+                }
+                Err(err) => {
+                    let count = state.consecutive_errors.fetch_add(1, Ordering::Relaxed) + 1;
+                    mood_ctx.consecutive_errors = count;
+                    state.logger.log_error(ErrorLogEntry {
+                        timestamp: Utc::now(),
+                        failed_action: format!("asmonux: {:?}", action),
+                        module: "connectors::asmonux".to_string(),
+                        error_code: "ASMONUX_ACTION_FAILED".to_string(),
+                        details: err.clone(),
+                    });
+                    reply_text = err;
+                }
+            }
+        }
+        FastIntent::OpenDefaultBrowser => {
+            intent_label = "open_default_browser".to_string();
+            let opened = tauri::async_runtime::spawn_blocking(open_default_browser)
+                .await
+                .map_err(|e| e.to_string())?;
+            match opened {
+                Ok(msg) => {
+                    files.opened.push("default_browser".to_string());
+                    reply_text = msg;
+                    state.consecutive_errors.store(0, Ordering::Relaxed);
+                }
+                Err(err) => {
+                    let count = state.consecutive_errors.fetch_add(1, Ordering::Relaxed) + 1;
+                    mood_ctx.consecutive_errors = count;
+                    reply_text = err;
+                }
+            }
         }
         FastIntent::OpenTarget { target } => {
             intent_label = "open_target".to_string();
@@ -427,6 +730,42 @@ async fn send_message(
                 }
             }
         }
+        FastIntent::ListInstalledApps => {
+            intent_label = "list_installed_apps".to_string();
+            let data_dir = state.config.read().await.data_dir.clone();
+            let profile = tauri::async_runtime::spawn_blocking(move || {
+                detect_system_profile(false, Some(&data_dir))
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+            match profile {
+                Ok(prof) => {
+                    reply_text = format_environment_report(&prof, None);
+                    state.consecutive_errors.store(0, Ordering::Relaxed);
+                }
+                Err(err) => {
+                    reply_text = format!("Não consegui listar os aplicativos instalados: {}", err);
+                }
+            }
+        }
+        FastIntent::DetectSystemAndApps { refresh, filter } => {
+            intent_label = "detect_system_and_apps".to_string();
+            let data_dir = state.config.read().await.data_dir.clone();
+            let profile = tauri::async_runtime::spawn_blocking(move || {
+                detect_system_profile(refresh, Some(&data_dir))
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+            match profile {
+                Ok(prof) => {
+                    reply_text = format_environment_report(&prof, filter.as_deref());
+                    state.consecutive_errors.store(0, Ordering::Relaxed);
+                }
+                Err(err) => {
+                    reply_text = format!("Falha ao detectar S.O. e aplicativos: {}", err);
+                }
+            }
+        }
         FastIntent::QueryFileMemory { query } => {
             intent_label = "query_file_memory".to_string();
             let store = TxtMemoryStore::new(state.logger.interactions_path());
@@ -474,12 +813,33 @@ async fn send_message(
         }
         FastIntent::TerminalCommand { command } => {
             intent_label = "terminal_command".to_string();
-            match execute_terminal_command(&command, None, false) {
+            if llm_forced_confirmation {
+                pending_terminal_command = Some(command.clone());
+                reply_text = format!(
+                    "O comando `{}` pode alterar arquivos ou estado do sistema. Confirme abaixo para executá-lo.",
+                    command
+                );
+            } else {
+            let cmd_clone = command.clone();
+            let exec_res = tauri::async_runtime::spawn_blocking(move || {
+                execute_terminal_command(&cmd_clone, None, false)
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+            match exec_res {
                 Ok(res) => {
+                    let body = if !res.stdout.is_empty() {
+                        res.stdout
+                    } else if !res.stderr.is_empty() {
+                        res.stderr
+                    } else {
+                        "(sem saída)".to_string()
+                    };
                     reply_text = format!(
-                        "Comando executado ({} | exit {} | {} ms):\n{}",
-                        res.shell, res.exit_code, res.latency_ms, res.stdout
+                        "Shell ({} | exit {} | {} ms):\n{}",
+                        res.shell, res.exit_code, res.latency_ms, body
                     );
+                    state.consecutive_errors.store(0, Ordering::Relaxed);
                 }
                 Err(err) if err == "CONFIRMATION_REQUIRED" => {
                     pending_terminal_command = Some(command.clone());
@@ -500,47 +860,87 @@ async fn send_message(
                     reply_text = err;
                 }
             }
+            }
         }
         FastIntent::ConversationalLlm => {
-            intent_label = "conversational_llm".to_string();
-            let store = TxtMemoryStore::new(state.logger.interactions_path());
-            let mem_ctx = store.build_prompt_context(&trimmed, 4);
-            let sys_prompt = format!(
-                "Você é o Smartar, um assistente desktop ágil e objetivo em português. \
-                 Nunca sugira sites impróprios (pornografia, gore, hacking malicioso ou dark web). \
-                 Responda de forma concisa em menos de 4 frases. \
-                 Se fizer sentido, finalize com exatamente uma tag entre [MOOD:smile], [MOOD:cry], [MOOD:angry], [MOOD:nauseous], [MOOD:flu], [MOOD:migraine].\n{}",
-                mem_ctx
-            );
+            // Busca direta tipo Spotlight: se o usuário digitou só o nome de um app instalado
+            // (ex.: "calculadora", "gimp", "blender", "vscode"), abre imediatamente sem depender da LLM!
+            let bare_opened = if !llm_routed {
+                let bare_lookup = trimmed.to_string();
+                tauri::async_runtime::spawn_blocking(move || open_bare_app_query(&bare_lookup))
+                    .await
+                    .map_err(|e| e.to_string())?
+            } else {
+                Ok(None)
+            };
+            if let Ok(Some(app_name)) = bare_opened {
+                intent_label = "open_target".to_string();
+                files.opened.push(app_name.clone());
+                reply_text = format!("Abrindo {}.", app_name);
+                state.consecutive_errors.store(0, Ordering::Relaxed);
+            } else {
+                let store = TxtMemoryStore::new(state.logger.interactions_path());
+                let mem_ctx = store.build_prompt_context(&trimmed, 4);
+                let dynamic_env = format!(
+                    "{}\n{}\nData/Hora local atual: {}",
+                    build_dynamic_os_prompt_context(),
+                    state.system_locale.locale.llm_instruction(),
+                    format_current_datetime(state.system_locale.locale)
+                );
+                let sys_prompt = build_typed_router_system_prompt(
+                    &dynamic_env,
+                    build_linux_asmonux_knowledge_context(),
+                    &mem_ctx,
+                );
 
-            match state.llm.chat(&sys_prompt, &trimmed, 240).await {
-                Ok(raw) => {
-                    let (cleaned, maybe_mood) = parse_llm_mood_tag(&raw);
-                    reply_text = if cleaned.is_empty() {
-                        "Pronto! Como posso ajudar?".to_string()
-                    } else {
-                        cleaned
-                    };
-                    llm_mood_override = maybe_mood;
-                    state.consecutive_errors.store(0, Ordering::Relaxed);
-                }
-                Err(err) => {
-                    let count = state.consecutive_errors.fetch_add(1, Ordering::Relaxed) + 1;
-                    mood_ctx.consecutive_errors = count;
-                    state.logger.log_error(ErrorLogEntry {
-                        timestamp: Utc::now(),
-                        failed_action: "llm_chat".to_string(),
-                        module: "llm".to_string(),
-                        error_code: "LLM_UNAVAILABLE".to_string(),
-                        details: err.to_string(),
-                    });
-                    reply_text = format!(
-                        "{} (Dica: ações rápidas de sistema, abertura de apps, Office, pesquisa web e memória continuam funcionando em < 200ms.)",
-                        err
-                    );
+                match state.llm.chat_typed_action(&sys_prompt, &trimmed, 220).await {
+                    Ok(typed) => {
+                        llm_mood_override = Some(typed.avatar_mood());
+                        if !llm_routed {
+                            if let Some(routed) = typed.to_fast_intent() {
+                                llm_routed = true;
+                                llm_forced_confirmation = typed.requires_confirmation;
+                                intent = routed;
+                                continue;
+                            }
+                        }
+                        let (cleaned, maybe_mood) = parse_llm_mood_tag(&typed.reply);
+                        if let Some(m) = maybe_mood {
+                            llm_mood_override = Some(m);
+                        }
+                        intent_label = if typed.action.eq_ignore_ascii_case("clarify") {
+                            "clarify".to_string()
+                        } else {
+                            "conversational_llm".to_string()
+                        };
+                        reply_text = if cleaned.is_empty() {
+                            "Pronto! Como posso ajudar?".to_string()
+                        } else {
+                            cleaned
+                        };
+                        state.consecutive_errors.store(0, Ordering::Relaxed);
+                    }
+                    Err(err) => {
+                        intent_label = "conversational_llm".to_string();
+                        let count = state.consecutive_errors.fetch_add(1, Ordering::Relaxed) + 1;
+                        mood_ctx.consecutive_errors = count;
+                        state.logger.log_error(ErrorLogEntry {
+                            timestamp: Utc::now(),
+                            failed_action: "llm_chat".to_string(),
+                            module: "llm".to_string(),
+                            error_code: "LLM_UNAVAILABLE".to_string(),
+                            details: err.to_string(),
+                        });
+                        reply_text = format!(
+                            "{} (Dica: ações rápidas de sistema, abertura de apps, Office, pesquisa web e memória continuam funcionando em < 200ms.)",
+                            err
+                        );
+                    }
                 }
             }
         }
+    }
+    break;
     }
 
     let mood = if mood_ctx.policy_blocked || mood_ctx.consecutive_errors >= 2 {
@@ -814,6 +1214,58 @@ async fn list_windows(state: State<'_, AppState>) -> Result<Vec<OpenWindowInfo>,
     })
 }
 
+#[tauri::command]
+async fn list_installed_apps() -> Result<Vec<InstalledApp>, String> {
+    tauri::async_runtime::spawn_blocking(installed_apps)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn get_asmonux_ecosystem() -> Result<AsmonuxEcosystemSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(inspect_asmonux_ecosystem)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn detect_os_and_apps(
+    state: State<'_, AppState>,
+    force_refresh: Option<bool>,
+) -> Result<SystemEnvironmentProfile, String> {
+    let data_dir = state.config.read().await.data_dir.clone();
+    let refresh = force_refresh.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || detect_system_profile(refresh, Some(&data_dir)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn calendar_open(date_iso: Option<String>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || open_system_calendar(date_iso.as_deref()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn calendar_add_event(
+    state: State<'_, AppState>,
+    text: String,
+) -> Result<CalendarEvent, String> {
+    let data_dir = state.config.read().await.data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || add_calendar_event(&text, &data_dir))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn calendar_list_events(state: State<'_, AppState>) -> Result<Vec<CalendarEvent>, String> {
+    let data_dir = state.config.read().await.data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || list_calendar_events(&data_dir))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Registra no log do dia as ações feitas direto na tela (botões mem/cpu/ar da caixa rápida).
 #[tauri::command]
 async fn log_quick_action(
@@ -910,7 +1362,7 @@ async fn office_write_sample(
     let path = PathBuf::from(&file_path);
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
     let res = if ext == "xlsx" {
-        write_xlsx_rows(&path, "Smartar", &rows.unwrap_or_default())
+        write_xlsx_rows(&path, "Asmonux.Assis", &rows.unwrap_or_default())
     } else if ext == "docx" {
         write_minimal_docx(&path, &paragraphs.unwrap_or_default())
     } else {
@@ -1015,19 +1467,113 @@ async fn get_file_memory(state: State<'_, AppState>) -> Result<FileHistorySummar
 }
 
 #[tauri::command]
+fn get_system_locale(state: State<'_, AppState>) -> SystemLocaleInfo {
+    state.system_locale.clone()
+}
+
+#[tauri::command]
+fn list_active_timers(state: State<'_, AppState>) -> Vec<ActiveTimerSnapshot> {
+    state.timers.list_active()
+}
+
+#[tauri::command]
+fn cancel_timer(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Vec<ActiveTimerSnapshot>, String> {
+    let _ = state.timers.cancel_by_id(&id);
+    let active = state.timers.list_active();
+    let _ = app.emit("timers-updated", &active);
+    Ok(active)
+}
+
+#[tauri::command]
+fn cancel_all_timers(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Vec<ActiveTimerSnapshot>, String> {
+    let _ = state.timers.cancel_all();
+    let empty: Vec<ActiveTimerSnapshot> = Vec::new();
+    let _ = app.emit("timers-updated", &empty);
+    Ok(empty)
+}
+
+#[tauri::command]
 async fn get_browser_bridge_status(
     state: State<'_, AppState>,
 ) -> Result<Option<BrowserTabSnapshot>, String> {
     Ok(state.browser_bridge.get_latest().await)
 }
 
+fn bring_window_to_front(app: &tauri::AppHandle, raising: &Arc<AtomicBool>) {
+    if raising
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+    let app_handle = app.clone();
+    let flag = raising.clone();
+    tauri::async_runtime::spawn(async move {
+        let keep_on_top = if let Some(state) = app_handle.try_state::<AppState>() {
+            state.config.read().await.always_on_top
+        } else {
+            false
+        };
+        if let Some(w) = app_handle.get_webview_window("main") {
+            let _ = w.unminimize();
+            let _ = w.show();
+            // Pulso rápido de z-order: garante que janelas sem borda subam acima de apps maximizados
+            // no GNOME Wayland/XWayland e no Windows, voltando à camada normal logo em seguida.
+            if !keep_on_top {
+                let _ = w.set_always_on_top(true);
+            }
+            let _ = w.set_focus();
+            if !keep_on_top {
+                tokio::time::sleep(Duration::from_millis(90)).await;
+                let still_normal = if let Some(state) = app_handle.try_state::<AppState>() {
+                    !state.config.read().await.always_on_top
+                } else {
+                    true
+                };
+                if still_normal {
+                    let _ = w.set_always_on_top(false);
+                }
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        flag.store(false, Ordering::SeqCst);
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let base_dir = SmartarConfig::default_base_dir();
-    let cfg = SmartarConfig::load_or_create(&base_dir).expect("Falha ao inicializar config Smartar");
+    let base_dir = AsmonuxAssisConfig::default_base_dir();
+    let cfg = AsmonuxAssisConfig::load_or_create(&base_dir).expect("Falha ao inicializar config Asmonux.Assis");
+    let wake_port = cfg.browser_bridge_port.saturating_add(2);
+
+    // Instância única: se o Asmonux.Assis já estiver rodando e o usuário clicar novamente no ícone/atalho,
+    // traz a janela existente para o primeiro plano e encerra esta segunda instância.
+    let wake_addr = SocketAddr::from(([127, 0, 0, 1], wake_port));
+    if let Ok(mut stream) = TcpStream::connect_timeout(&wake_addr, Duration::from_millis(120)) {
+        let _ = stream.write_all(b"RAISE\n");
+        let _ = stream.flush();
+        return;
+    }
+
+    let raising_flag = Arc::new(AtomicBool::new(false));
+    let raising_for_window = raising_flag.clone();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .on_window_event(move |window, event| {
+            if window.label() == "main" {
+                if let WindowEvent::Focused(true) = event {
+                    bring_window_to_front(window.app_handle(), &raising_for_window);
+                }
+            }
+        })
         .setup(move |app| {
             // O instalador traz os motores junto (resources/llama e resources/sherpa): usa eles,
             // a não ser que a config aponte outro binário. Só em memória: config.json não muda.
@@ -1056,11 +1602,29 @@ pub fn run() {
                 (logger, llm, browser_bridge)
             });
 
-            // Pré-carrega a lista de apps instalados para o primeiro "abrir X" já ser rápido.
-            std::thread::spawn(|| {
-                let _ = connectors::app_catalog::installed_apps();
+            // Pré-carrega o perfil do S.O. e o catálogo de apps instalados (salva em ~/.asmonux.assis/environment_profile.json).
+            let env_data_dir = cfg.data_dir.clone();
+            std::thread::spawn(move || {
+                let _ = detect_system_profile(true, Some(&env_data_dir));
             });
 
+            let initial_always_on_top = cfg.always_on_top;
+            let system_locale = detect_system_locale();
+            let timers = TimerManager::with_data_dir(&cfg.data_dir);
+            let restore_app = app.handle().clone();
+            let restore_raise = raising_flag.clone();
+            let restored_timers = timers.restore_from_disk(system_locale.locale, move || {
+                let app_fire = restore_app.clone();
+                let raise_fire = restore_raise.clone();
+                Box::new(move |ev, remaining| {
+                    let _ = app_fire.emit("timers-updated", &remaining);
+                    let _ = app_fire.emit("timer-fired", &ev);
+                    bring_window_to_front(&app_fire, &raise_fire);
+                })
+            });
+            if !restored_timers.is_empty() {
+                let _ = app.emit("timers-updated", &restored_timers);
+            }
             app.manage(AppState {
                 config: Arc::new(RwLock::new(cfg)),
                 logger,
@@ -1070,27 +1634,74 @@ pub fn run() {
                 consecutive_errors: Arc::new(AtomicU32::new(0)),
                 model_installer: ModelInstaller::default(),
                 bundled_stt_binary,
+                timers,
+                raising_flag: raising_flag.clone(),
+                system_locale,
             });
             if first_run_download {
                 tauri::async_runtime::spawn(run_model_install(app.handle().clone(), true));
             }
 
-            let show_item = MenuItem::with_id(app, "show", "Mostrar / Ocultar Widget", true, None::<&str>)?;
+            // Posiciona a janela principal no canto superior direito da área útil logo na abertura
+            // e aplica o modo always_on_top salvo (padrão: false, permanecendo em segundo plano ao clicar em outro app).
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.set_always_on_top(initial_always_on_top);
+                if let Ok(Some(mon)) = win.current_monitor().or_else(|_| win.primary_monitor()) {
+                    let scale = mon.scale_factor();
+                    let area = mon.work_area();
+                    let area_x = area.position.x as f64 / scale;
+                    let area_y = area.position.y as f64 / scale;
+                    let area_w = area.size.width as f64 / scale;
+                    let win_w = 208.0;
+                    let margin = 24.0;
+                    let target_x = (area_x + area_w - win_w - margin).max(area_x);
+                    let target_y = area_y + margin;
+                    let _ = win.set_position(tauri::LogicalPosition::new(target_x, target_y));
+                }
+            }
+
+            // Listener local de instância única: eleva a janela quando o ícone/atalho é clicado novamente.
+            let wake_app = app.handle().clone();
+            let wake_raising = raising_flag.clone();
+            std::thread::spawn(move || {
+                if let Ok(listener) = TcpListener::bind(("127.0.0.1", wake_port)) {
+                    for stream in listener.incoming().flatten() {
+                        drop(stream);
+                        bring_window_to_front(&wake_app, &wake_raising);
+                    }
+                }
+            });
+
+            let show_item = MenuItem::with_id(app, "show", "Trazer para frente / Ocultar", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show_item, &quit_item])?;
 
             if let Some(icon) = app.default_window_icon().cloned() {
+                let tray_menu_raising = raising_flag.clone();
+                let tray_click_raising = raising_flag.clone();
                 let _ = TrayIconBuilder::new()
                     .icon(icon)
                     .menu(&menu)
-                    .on_menu_event(|app, event| match event.id.as_ref() {
+                    .show_menu_on_left_click(false)
+                    .on_tray_icon_event(move |tray, event| {
+                        if let TrayIconEvent::Click {
+                            button: MouseButton::Left,
+                            button_state: MouseButtonState::Up,
+                            ..
+                        } = event
+                        {
+                            bring_window_to_front(tray.app_handle(), &tray_click_raising);
+                        }
+                    })
+                    .on_menu_event(move |app, event| match event.id.as_ref() {
                         "show" => {
                             if let Some(w) = app.get_webview_window("main") {
-                                if w.is_visible().unwrap_or(true) {
+                                let visible = w.is_visible().unwrap_or(false);
+                                let focused = w.is_focused().unwrap_or(false);
+                                if visible && focused {
                                     let _ = w.hide();
                                 } else {
-                                    let _ = w.show();
-                                    let _ = w.set_focus();
+                                    bring_window_to_front(app, &tray_menu_raising);
                                 }
                             }
                         }
@@ -1115,6 +1726,16 @@ pub fn run() {
             run_confirmed_terminal,
             list_windows,
             list_running_apps,
+            list_installed_apps,
+            get_asmonux_ecosystem,
+            detect_os_and_apps,
+            calendar_open,
+            calendar_add_event,
+            calendar_list_events,
+            get_system_locale,
+            list_active_timers,
+            cancel_timer,
+            cancel_all_timers,
             log_quick_action,
             get_model_install_status,
             install_model,
@@ -1130,5 +1751,5 @@ pub fn run() {
             get_browser_bridge_status
         ])
         .run(tauri::generate_context!())
-        .expect("Erro ao executar Smartar Tauri");
+        .expect("Erro ao executar Asmonux.Assis Tauri");
 }

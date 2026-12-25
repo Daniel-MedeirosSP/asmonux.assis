@@ -1,4 +1,4 @@
-use crate::config::SmartarConfig;
+use crate::config::AsmonuxAssisConfig;
 use crate::runtime::resolve_binary;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -36,14 +36,14 @@ struct SherpaLine {
 
 /// 100% offline Speech-to-Text: NVIDIA Parakeet TDT 0.6B v3 (25 línguas, pt incluído) rodando no
 /// `sherpa-onnx-offline` (ONNX Runtime, CPU) sobre WAV 16 kHz mono. A língua é detectada sozinha.
-pub fn transcribe_wav_bytes(wav_bytes: &[u8], cfg: &SmartarConfig) -> Result<SttResult, SttError> {
+pub fn transcribe_wav_bytes(wav_bytes: &[u8], cfg: &AsmonuxAssisConfig) -> Result<SttResult, SttError> {
     let start = Instant::now();
     let model = &cfg.stt_model_path;
     if let Some(missing) = MODEL_FILES.iter().find(|f| !model.join(f).is_file()) {
         return Err(SttError::MissingModel(model.join(missing).display().to_string()));
     }
 
-    let tmp_wav = std::env::temp_dir().join(format!("smartar_stt_{}.wav", Uuid::new_v4()));
+    let tmp_wav = std::env::temp_dir().join(format!("asmonux_assis_stt_{}.wav", Uuid::new_v4()));
     fs::write(&tmp_wav, wav_bytes).map_err(|e| SttError::AudioIo(e.to_string()))?;
     let output = Command::new(resolve_binary(&cfg.stt_binary_path))
         .args(sherpa_args(model, &tmp_wav))
@@ -115,7 +115,7 @@ mod tests {
     #[test]
     fn says_which_model_file_is_missing() {
         let dir = tempdir().unwrap();
-        let mut cfg = SmartarConfig::new_with_base_dir(dir.path());
+        let mut cfg = AsmonuxAssisConfig::new_with_base_dir(dir.path());
         cfg.stt_model_path = dir.path().join("parakeet");
         fs::create_dir_all(&cfg.stt_model_path).unwrap();
         fs::write(cfg.stt_model_path.join("encoder.int8.onnx"), b"x").unwrap();

@@ -24,7 +24,7 @@
     return items;
   }
 
-  globalThis.__SMARTAR_COLLECT_PAGE__ = function () {
+  globalThis.__ASMONUX_ASSIS_COLLECT_PAGE__ = function () {
     return {
       url: window.location.href,
       title: document.title || "Sem titulo",

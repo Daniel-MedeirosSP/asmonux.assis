@@ -1,7 +1,11 @@
 pub mod app_catalog;
 pub mod apps;
+pub mod asmonux;
 pub mod browser_bridge;
+pub mod calendar;
 pub mod office;
+pub mod system_detector;
 pub mod terminal;
+pub mod timers;
 pub mod web_collector;
 pub mod window_automation;

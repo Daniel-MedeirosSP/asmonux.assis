@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-MODELS_DIR="${SMARTAR_MODELS_DIR:-$HOME/.smartar/models}"
+MODELS_DIR="${ASMONUX_ASSIS_MODELS_DIR:-$HOME/.asmonux.assis/models}"
 mkdir -p "$MODELS_DIR"
 
 LLM_URL="https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf"

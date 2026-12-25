@@ -109,9 +109,16 @@ describe("catálogo de skins", () => {
 
   it("toda skin 3D do acervo tem todos os humores e as rotinas, inclusive o loop de trabalho", () => {
     const skins = AVATAR_CATALOG.filter((a) => a.kind === "sprite");
-    expect(skins.map((s) => s.id).sort()).toEqual(
-      ["androide", "bento", "calavera", "morango", "orko", "principe", "solar", "zefiro"]
-    );
+    expect(skins.map((s) => s.id).sort()).toEqual([
+      "androide",
+      "bento",
+      "calavera",
+      "morango",
+      "orko",
+      "principe",
+      "solar",
+      "zefiro",
+    ]);
     const fighters = ["androide", "principe", "solar"];
     for (const skin of skins) {
       if (skin.kind !== "sprite") continue;
@@ -121,6 +128,24 @@ describe("catálogo de skins", () => {
       expect(Object.keys(skin.activities).sort(), skin.id).toEqual(expected.sort());
       expect(activitySprite(skin, "working"), skin.id).toMatch(/working.*\.webp/);
       expect(fightActivities(skin).length, skin.id).toBe(fighters.includes(skin.id) ? 4 : 0);
+    }
+  });
+
+  it("inclui os 5 personagens Doom como avatares 3D reais em tempo real (.glb)", () => {
+    const models3d = AVATAR_CATALOG.filter((a) => a.kind === "model3d");
+    expect(models3d.map((m) => m.id).sort()).toEqual([
+      "doom-classic",
+      "doom-eternal",
+      "doom-voxel-comando",
+      "doom-voxel-crimson",
+      "doom-voxel-verde",
+    ]);
+    for (const m of models3d) {
+      if (m.kind !== "model3d") continue;
+      expect(m.modelUrl).toMatch(/^\/models\/doom\/.+\/model\.glb$/);
+      expect(m.thumbUrl).toMatch(/^\/models\/doom\/.+\/thumb\.png$/);
+      expect(m.motionStyle).toBe("patrol");
+      expect(fightActivities(m).length).toBe(4);
     }
   });
 

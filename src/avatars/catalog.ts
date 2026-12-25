@@ -1,10 +1,17 @@
 import { ACTIVITIES, AVATAR_MOODS, FIGHT_ACTIVITIES, isAvatarMood, type Activity, type AvatarMood } from "../types";
 
+export type AvatarMotionStyle = "float" | "patrol";
+
 interface BaseAvatar {
   id: string;
   name: string;
   tagline: string;
   primaryColor: string;
+  motionStyle?: AvatarMotionStyle;
+  /** Rótulo customizado exibido na rotina de almoço (ex.: "atirando com a shotgun!"). */
+  lunchLabel?: string;
+  /** Verdadeiro quando o avatar foi importado pelo usuário em tempo de execução. */
+  custom?: boolean;
 }
 
 /** Avatar desenhado em SVG no próprio componente (rosto reage ao humor). */
@@ -31,6 +38,16 @@ export interface SpriteAvatarDefinition extends BaseAvatar {
   fallbackMood: AvatarMood;
 }
 
+/** Avatar 3D em tempo real (.glb / glTF 2.0) renderizado via Three.js PBR com transparência. */
+export interface Model3DAvatarDefinition extends BaseAvatar {
+  kind: "model3d";
+  modelUrl: string;
+  thumbUrl?: string;
+  cameraY?: number;
+  cameraZ?: number;
+  lookAtY?: number;
+}
+
 /** Quadros de um humor: o principal e as variações usadas para piscar e falar. */
 export interface SpriteFrames {
   base: string;
@@ -38,7 +55,7 @@ export interface SpriteFrames {
   talk?: string;
 }
 
-export type AvatarDefinition = VectorAvatarDefinition | SpriteAvatarDefinition;
+export type AvatarDefinition = VectorAvatarDefinition | SpriteAvatarDefinition | Model3DAvatarDefinition;
 
 interface SkinManifest {
   id: string;
@@ -46,6 +63,8 @@ interface SkinManifest {
   tagline: string;
   primaryColor: string;
   fallbackMood?: string;
+  motionStyle?: AvatarMotionStyle;
+  lunchLabel?: string;
 }
 
 const VECTOR_AVATARS: VectorAvatarDefinition[] = [
@@ -84,6 +103,80 @@ const VECTOR_AVATARS: VectorAvatarDefinition[] = [
     primaryColor: "#10b981",
     secondaryColor: "#047857",
     earStyle: "visor",
+  },
+];
+
+/** Personagens Doom em 3D real-time (WebGL PBR via Three.js, sem flip 2D). */
+const BUILTIN_3D_AVATARS: Model3DAvatarDefinition[] = [
+  {
+    kind: "model3d",
+    id: "doom-eternal",
+    name: "Doom Eternal",
+    tagline: "3D PBR em tempo real · anda em descanso · Super Shotgun no almoço",
+    primaryColor: "#22c55e",
+    modelUrl: "/models/doom/doom-eternal-slayer/model.glb",
+    thumbUrl: "/models/doom/doom-eternal-slayer/thumb.png",
+    motionStyle: "patrol",
+    lunchLabel: "atirando com a shotgun!",
+    cameraY: 0.98,
+    cameraZ: 3.55,
+    lookAtY: 0.92,
+  },
+  {
+    kind: "model3d",
+    id: "doom-classic",
+    name: "Doom Classic",
+    tagline: "3D retrô em tempo real · patrulha andando · shotgun no almoço",
+    primaryColor: "#4ade80",
+    modelUrl: "/models/doom/doom-slayer-classic/model.glb",
+    thumbUrl: "/models/doom/doom-slayer-classic/thumb.png",
+    motionStyle: "patrol",
+    lunchLabel: "atirando com a shotgun!",
+    cameraY: 0.98,
+    cameraZ: 3.50,
+    lookAtY: 0.92,
+  },
+  {
+    kind: "model3d",
+    id: "doom-voxel-verde",
+    name: "Marine Verde",
+    tagline: "Doom Voxel 3D em tempo real · anda em descanso · dispara no almoço",
+    primaryColor: "#16a34a",
+    modelUrl: "/models/doom/doom-voxel-marine-green/model.glb",
+    thumbUrl: "/models/doom/doom-voxel-marine-green/thumb.png",
+    motionStyle: "patrol",
+    lunchLabel: "atirando com a shotgun!",
+    cameraY: 0.98,
+    cameraZ: 3.58,
+    lookAtY: 0.92,
+  },
+  {
+    kind: "model3d",
+    id: "doom-voxel-comando",
+    name: "Marine Comando",
+    tagline: "Doom Voxel tático 3D em tempo real · patrulha andando · shotgun",
+    primaryColor: "#f59e0b",
+    modelUrl: "/models/doom/doom-voxel-marine-brown/model.glb",
+    thumbUrl: "/models/doom/doom-voxel-marine-brown/thumb.png",
+    motionStyle: "patrol",
+    lunchLabel: "atirando com a shotgun!",
+    cameraY: 0.98,
+    cameraZ: 3.58,
+    lookAtY: 0.92,
+  },
+  {
+    kind: "model3d",
+    id: "doom-voxel-crimson",
+    name: "Marine Crimson",
+    tagline: "Doom Voxel escarlate 3D em tempo real · anda em descanso · shotgun",
+    primaryColor: "#ef4444",
+    modelUrl: "/models/doom/doom-voxel-marine-red/model.glb",
+    thumbUrl: "/models/doom/doom-voxel-marine-red/thumb.png",
+    motionStyle: "patrol",
+    lunchLabel: "atirando com a shotgun!",
+    cameraY: 0.98,
+    cameraZ: 3.58,
+    lookAtY: 0.92,
   },
 ];
 
@@ -132,6 +225,8 @@ export function buildSpriteSkins(
       name: manifest.name,
       tagline: manifest.tagline,
       primaryColor: manifest.primaryColor,
+      motionStyle: manifest.motionStyle,
+      lunchLabel: manifest.lunchLabel,
       sprites,
       animated,
       activities,
@@ -148,10 +243,26 @@ const SPRITE_AVATARS = buildSpriteSkins(
   import.meta.glob<string>("./skins/*/*.{png,webp}", { eager: true, import: "default", query: "?url" })
 );
 
-export const AVATAR_CATALOG: AvatarDefinition[] = [...VECTOR_AVATARS, ...SPRITE_AVATARS];
+export const AVATAR_CATALOG: AvatarDefinition[] = [
+  ...VECTOR_AVATARS,
+  ...BUILTIN_3D_AVATARS,
+  ...SPRITE_AVATARS,
+];
+
+// Registro dinâmico para avatares importados pelo usuário (.glb 3D ou sprites WebP/PNG)
+let customAvatarsRegistry: AvatarDefinition[] = [];
+
+export function registerCustomAvatars(avatars: AvatarDefinition[]): void {
+  customAvatarsRegistry = [...avatars];
+}
+
+export function getAllAvatars(): AvatarDefinition[] {
+  return [...AVATAR_CATALOG, ...customAvatarsRegistry];
+}
 
 export function findAvatar(id: string): AvatarDefinition {
-  return AVATAR_CATALOG.find((a) => a.id === id) ?? AVATAR_CATALOG[0];
+  const all = getAllAvatars();
+  return all.find((a) => a.id === id) ?? AVATAR_CATALOG[0];
 }
 
 export function spriteFrames(avatar: SpriteAvatarDefinition, mood: AvatarMood): SpriteFrames {
@@ -161,6 +272,7 @@ export function spriteFrames(avatar: SpriteAvatarDefinition, mood: AvatarMood): 
 
 /** Loops de combate da skin (chi, kick, fight, dragon_ball); vazio nas que não são de lutadores. */
 export function fightActivities(avatar: AvatarDefinition): Activity[] {
+  if (avatar.kind === "model3d") return [...FIGHT_ACTIVITIES];
   return avatar.kind === "sprite" ? FIGHT_ACTIVITIES.filter((a) => avatar.activities[a]) : [];
 }
 

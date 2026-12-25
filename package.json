@@ -1,5 +1,5 @@
 {
-  "name": "smartar",
+  "name": "asmonux.assis",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -16,12 +16,14 @@
     "fetch:runtimes": "node scripts/fetch-llama.mjs && node scripts/fetch-sherpa.mjs"
   },
   "dependencies": {
-    "@tauri-apps/api": "^2.2.0",
-    "@tauri-apps/plugin-dialog": "^2.2.0",
+    "@tauri-apps/api": "2.12.5",
+    "@tauri-apps/plugin-dialog": "2.8.4",
+    "@types/three": "^0.188.0",
     "lucide-react": "^0.468.0",
     "mermaid": "^11.4.1",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "three": "^0.188.0"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.2.0",

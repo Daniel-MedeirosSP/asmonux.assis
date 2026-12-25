@@ -62,3 +62,28 @@ describe("AvatarStage: treino de lutadores", () => {
     expect(screen.getByTestId("avatar-stage")).not.toHaveAttribute("data-activity");
   });
 });
+
+describe("AvatarStage: avatares Doom 3D reais (descanso andando + almoço atirando com shotgun)", () => {
+  it("em descanso, Doom Eternal renderiza em 3D (model3d) em patrulha andando", () => {
+    render(<AvatarStage avatarId="doom-eternal" mood="idle" activity={null} />);
+    const stage = screen.getByTestId("avatar-stage");
+    expect(stage).toHaveAttribute("data-kind", "model3d");
+    expect(stage).toHaveAttribute("data-motion", "patrol");
+    expect(stage).toHaveAttribute("aria-label", "Avatar Doom Eternal - Andando");
+  });
+
+  it("na hora do almoço, Doom Eternal dispara a Super Shotgun em 3D", () => {
+    render(<AvatarStage avatarId="doom-eternal" mood="idle" activity="lunch" />);
+    const stage = screen.getByTestId("avatar-stage");
+    expect(stage).toHaveAttribute("data-kind", "model3d");
+    expect(stage).toHaveAttribute("data-activity", "lunch");
+    expect(stage).toHaveAttribute("data-combat", "shoot");
+    expect(stage).toHaveAttribute("aria-label", "Avatar Doom Eternal - atirando com a shotgun!");
+  });
+
+  it("com staticThumb, exibe a miniatura sem abrir contexto WebGL na lista", () => {
+    render(<AvatarStage avatarId="doom-eternal" mood="smile" compact staticThumb />);
+    const stage = screen.getByTestId("avatar-stage");
+    expect(stage.querySelector("img")?.getAttribute("src")).toMatch(/thumb\.png$/);
+  });
+});

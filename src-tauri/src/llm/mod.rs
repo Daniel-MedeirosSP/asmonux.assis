@@ -1,4 +1,7 @@
-use crate::config::{LlmPowerMode, SmartarConfig, MAX_LLM_MODEL_BYTES};
+pub mod typed_action;
+
+use crate::config::{LlmPowerMode, AsmonuxAssisConfig, MAX_LLM_MODEL_BYTES};
+use crate::llm::typed_action::{parse_typed_action, typed_action_json_schema, TypedLlmAction};
 use crate::runtime::resolve_binary;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -56,6 +59,8 @@ struct ChatCompletionRequest {
     temperature: f32,
     max_tokens: u32,
     stream: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    response_format: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -101,7 +106,7 @@ pub struct LlmLifecycleManager {
 }
 
 impl LlmLifecycleManager {
-    pub fn new(cfg: &SmartarConfig) -> Self {
+    pub fn new(cfg: &AsmonuxAssisConfig) -> Self {
         let model_size_bytes = validate_model_file(&cfg.llm_model_path).unwrap_or(0);
         let initial_state = match cfg.llm_power_mode {
             LlmPowerMode::Off => LlmRuntimeState::Off,
@@ -174,7 +179,7 @@ impl LlmLifecycleManager {
             .model_path
             .file_name()
             .and_then(|s| s.to_str())
-            .unwrap_or("Qwen2.5-1.5B-Instruct-Q4_K_M.gguf")
+            .unwrap_or("asmonux-assis-typed-q4_k_m.gguf")
             .to_string();
 
         LlmStatusSnapshot {
@@ -329,7 +334,7 @@ impl LlmLifecycleManager {
 
         let url = format!("http://127.0.0.1:{}/v1/chat/completions", port);
         let req = ChatCompletionRequest {
-            model: "local-smartar".to_string(),
+            model: "local-asmonux-assis".to_string(),
             messages: vec![
                 ChatMessage {
                     role: "system".to_string(),
@@ -343,6 +348,7 @@ impl LlmLifecycleManager {
             temperature: 0.35,
             max_tokens,
             stream: false,
+            response_format: None,
         };
 
         let result = self.http.post(&url).json(&req).send().await;
@@ -370,6 +376,101 @@ impl LlmLifecycleManager {
             .map(|c| c.message.content.trim().to_string())
             .unwrap_or_default())
     }
+
+    /// Chama o `llama-server` com `response_format` (`json_schema` / GBNF) para garantir
+    /// saída 100% tipada (`TypedLlmAction`). Se o binário não suportar `json_schema`,
+    /// faz fallback gracioso para texto livre e tenta extrair JSON ou encapsular como `reply`.
+    pub async fn chat_typed_action(
+        &self,
+        system_prompt: &str,
+        user_prompt: &str,
+        max_tokens: u32,
+    ) -> Result<TypedLlmAction, LlmError> {
+        self.ensure_ready().await?;
+
+        let port = {
+            let mut guard = self.inner.lock().await;
+            guard.runtime_state = LlmRuntimeState::Generating;
+            guard.last_used = Instant::now();
+            guard.port
+        };
+
+        let url = format!("http://127.0.0.1:{}/v1/chat/completions", port);
+        let req = ChatCompletionRequest {
+            model: "local-asmonux-assis".to_string(),
+            messages: vec![
+                ChatMessage {
+                    role: "system".to_string(),
+                    content: system_prompt.to_string(),
+                },
+                ChatMessage {
+                    role: "user".to_string(),
+                    content: user_prompt.to_string(),
+                },
+            ],
+            temperature: 0.1,
+            max_tokens,
+            stream: false,
+            response_format: Some(serde_json::json!({
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "asmonux_assis_action",
+                    "strict": true,
+                    "schema": typed_action_json_schema()
+                }
+            })),
+        };
+
+        let result = self.http.post(&url).json(&req).send().await;
+
+        let mut guard = self.inner.lock().await;
+        guard.last_used = Instant::now();
+        if guard.power_mode == LlmPowerMode::Off {
+            guard.runtime_state = LlmRuntimeState::Off;
+        } else {
+            guard.runtime_state = LlmRuntimeState::Ready;
+        }
+        drop(guard);
+
+        match result {
+            Ok(resp) if resp.status().is_success() => {
+                let body: ChatCompletionResponse =
+                    resp.json().await.map_err(|e| LlmError::Http(e.to_string()))?;
+                let raw = body
+                    .choices
+                    .into_iter()
+                    .next()
+                    .map(|c| c.message.content.trim().to_string())
+                    .unwrap_or_default();
+                if let Some(parsed) = parse_typed_action(&raw) {
+                    return Ok(parsed);
+                }
+                return Ok(TypedLlmAction::plain_reply(
+                    if raw.is_empty() {
+                        "Pronto! Como posso ajudar?".to_string()
+                    } else {
+                        raw
+                    },
+                    "smile",
+                ));
+            }
+            _ => {
+                // Fallback para servidores sem suporte a `response_format`
+                let raw = self.chat(system_prompt, user_prompt, max_tokens).await?;
+                if let Some(parsed) = parse_typed_action(&raw) {
+                    return Ok(parsed);
+                }
+                Ok(TypedLlmAction::plain_reply(
+                    if raw.is_empty() {
+                        "Pronto! Como posso ajudar?".to_string()
+                    } else {
+                        raw
+                    },
+                    "smile",
+                ))
+            }
+        }
+    }
 }
 
 pub fn validate_model_file(path: &Path) -> Result<u64, LlmError> {
@@ -396,7 +497,7 @@ mod tests {
     #[tokio::test]
     async fn power_switch_off_blocks_auto_start_and_reports_zero_ram() {
         let dir = tempdir().unwrap();
-        let mut cfg = SmartarConfig::new_with_base_dir(dir.path());
+        let mut cfg = AsmonuxAssisConfig::new_with_base_dir(dir.path());
         cfg.llm_power_mode = LlmPowerMode::Off;
         let mgr = LlmLifecycleManager::new(&cfg);
 

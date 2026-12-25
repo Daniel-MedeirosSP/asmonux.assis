@@ -1,11 +1,11 @@
 {
   "manifest_version": 3,
-  "name": "Smartar Bridge (Firefox)",
+  "name": "Asmonux.Assis Bridge (Firefox)",
   "version": "0.1.0",
-  "description": "Conecta abas abertas do Firefox ao Smartar Widget local.",
+  "description": "Conecta abas abertas do Firefox ao Asmonux.Assis Widget local.",
   "browser_specific_settings": {
     "gecko": {
-      "id": "smartar-bridge@smartar.local",
+      "id": "asmonux-assis-bridge@asmonux.assis.local",
       "strict_min_version": "115.0"
     }
   },
@@ -13,7 +13,7 @@
   "host_permissions": ["http://127.0.0.1:47891/*"],
   "action": {
     "default_popup": "popup.html",
-    "default_title": "Smartar Bridge"
+    "default_title": "Asmonux.Assis Bridge"
   },
   "content_scripts": [
     {

@@ -39,15 +39,15 @@ impl ModelSpec {
     }
 }
 
-/// LLM: Qwen2.5-1.5B-Instruct (Q4_K_M), one GGUF file.
+/// LLM: Asmonux.Assis SLM (fine-tuned Qwen2.5-1.5B-Instruct Q4_K_M), one GGUF file.
 pub const LLM_MODEL: ModelSpec = ModelSpec {
-    name: "Qwen2.5-1.5B-Instruct",
+    name: "Asmonux.Assis SLM (Qwen2.5-1.5B)",
     license: "Apache-2.0",
     files: &[ModelFile {
-        file_name: "Qwen2.5-1.5B-Instruct-Q4_K_M.gguf",
-        url: "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/91cad51170dc346986eccefdc2dd33a9da36ead9/qwen2.5-1.5b-instruct-q4_k_m.gguf",
-        size_bytes: 1_117_320_736,
-        sha256: "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e",
+        file_name: "asmonux-assis-typed-q4_k_m.gguf",
+        url: "https://github.com/Daniel-MedeirosSP/asmonux.assis/releases/download/v0.1.0/asmonux-assis-typed-q4_k_m.gguf",
+        size_bytes: 986_054_784,
+        sha256: "06459c3b1c4a14e10ce5da172b7e8d887f994154e24f00195eeb9fe5cbcb06eb",
     }],
 };
 
@@ -269,7 +269,7 @@ impl ModelInstaller {
                     if self.cancel.load(Ordering::Relaxed) {
                         return Err(InstallError::Cancelled);
                     }
-                    eprintln!("[smartar] retomando download de {} (tentativa {attempt}): {e}", file.file_name);
+                    eprintln!("[asmonux.assis] retomando download de {} (tentativa {attempt}): {e}", file.file_name);
                     tokio::time::sleep(Duration::from_secs(2 * attempt as u64)).await;
                 }
                 Err(e) => return Err(e),
@@ -538,7 +538,9 @@ mod tests {
     fn shipped_models_are_pinned_and_the_llm_fits_the_2gib_budget() {
         for spec in [LLM_MODEL, STT_MODEL] {
             for f in spec.files {
-                assert!(f.url.contains("/resolve/") && !f.url.contains("/resolve/main/"), "{} sem commit fixo", f.file_name);
+                let pinned_hf = f.url.contains("/resolve/") && !f.url.contains("/resolve/main/");
+                let pinned_gh = f.url.contains("/releases/download/v") && !f.url.contains("/releases/latest/");
+                assert!(pinned_hf || pinned_gh, "{} sem versão/commit fixo", f.file_name);
                 assert_eq!(f.sha256.len(), 64);
             }
         }

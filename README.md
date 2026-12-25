@@ -1,4 +1,4 @@
-# Smartar — Assistente Desktop Cross-Platform 100% Offline
+# Asmonux.Assis — Assistente Desktop Cross-Platform 100% Offline
 
 Widget leve construído em **Rust + Tauri v2 + React/TypeScript** para **Windows, macOS e Linux**, focado em baixa latência (`<= 5s`), baixo consumo de memória e execução local de **LLM (<= 2 GB)**, **STT (NVIDIA Parakeet TDT 0.6B v3 via `sherpa-onnx`)** e **TTS (`piper` + fallback offline do SO)**.
 
@@ -41,9 +41,9 @@ Widget leve construído em **Rust + Tauri v2 + React/TypeScript** para **Windows
 
 - **Fechar Aplicativos Abertos:** "feche a calculadora", "pode fechar o Excel?", "encerre o Teams". O assistente
   procura entre os apps abertos e pede para o app sair, como no menu "Sair": se houver algo não salvo, o próprio
-  app pergunta antes (nunca força o encerramento). Não fecha apps do sistema (Finder, Dock) nem o Smartar, e
+  app pergunta antes (nunca força o encerramento). Não fecha apps do sistema (Finder, Dock) nem o Asmonux.Assis, e
   pergunta qual quando dois apps casam igualmente. No macOS, na primeira vez, o sistema pede para permitir que o
-  Smartar controle o app (Ajustes do Sistema → Privacidade e Segurança → Automação).
+  Asmonux.Assis controle o app (Ajustes do Sistema → Privacidade e Segurança → Automação).
 
 ## Skins do Assistente
 Cada skin é uma pasta em `src/avatars/skins/<id>/` com um `skin.json` e uma imagem transparente por humor
@@ -63,6 +63,14 @@ ondulando, chapéu e varinha balançando e os efeitos do humor. Precisa do `img2
 blender -b --factory-startup --python scripts/blender/build_zefiro_skin.py -- \
   --out src/avatars/skins/zefiro --blend assets/blender/zefiro.blend --size 384 --frames 48 --fps 16
 ```
+
+As 5 skins **Doom** (`doom-eternal`, `doom-classic`, `doom-voxel-verde`, `doom-voxel-comando` e `doom-voxel-crimson`) ficam em `src/avatars/skins/doom-*` com os modelos 3D `.glb` em `assets/models/doom/` — em descanso patrulham **andando**, processando correm, e na hora do almoço disparam a **Super Shotgun** com clarão de tiro. Para regerá-las no Blender:
+```bash
+blender -b --factory-startup --python scripts/blender/build_doom_skins.py -- \
+  --glbs assets/models/doom --out src/avatars/skins --size 384 --fps 16
+```
+
+Na aba **Avatares** também há a **Entrada para Novos Avatares**, que permite importar diretamente arquivos **`.glb` 3D** (renderizados em tempo real via Three.js PBR com fundo transparente e locomoção) ou imagens **`.webp`/`.png`** personalizadas.
 
 ## Setup Rápido
 ```bash
@@ -85,8 +93,8 @@ npm run tauri dev
 npm run dist
 ```
 Gera em `src-tauri/target/release/bundle/`:
-- `dmg/Smartar_<versão>_aarch64.dmg` — instalador para macOS (arraste o Smartar para Aplicativos);
-- `macos/Smartar.app` — o app.
+- `dmg/Asmonux.Assis_<versão>_aarch64.dmg` — instalador para macOS (arraste o Asmonux.Assis para Aplicativos);
+- `macos/Asmonux.Assis.app` — o app.
 
 O instalador já traz os motores, baixados e conferidos por SHA-256 em `scripts/fetch-llama.mjs` e
 `scripts/fetch-sherpa.mjs`: o `llama-server` (llama.cpp, MIT) para a conversa e o `sherpa-onnx-offline`
@@ -113,11 +121,11 @@ Privacidade e Segurança → "Abrir Mesmo Assim". Para distribuir sem esse aviso
 
 Para testar a primeira abertura sem mexer nos seus dados, use outra pasta de dados:
 ```bash
-SMARTAR_HOME=/tmp/smartar-teste src-tauri/target/release/bundle/macos/Smartar.app/Contents/MacOS/smartar
+ASMONUX_ASSIS_HOME=/tmp/asmonux-assis-teste src-tauri/target/release/bundle/macos/Asmonux.Assis.app/Contents/MacOS/asmonux-assis
 ```
 
 ## Instalação das Extensões de Navegador
-1. Abra `logs` no widget (ou `~/.smartar/config.json`) e copie `browser_bridge_token`.
+1. Abra `logs` no widget (ou `~/.asmonux.assis/config.json`) e copie `browser_bridge_token`.
 2. Carregue a pasta correspondente ao navegador:
    - **Chrome / Edge:** `extensions/chrome-edge/` em modo desenvolvedor (*Carregar sem compactação*).
    - **Firefox:** `extensions/firefox/manifest.json` em `about:debugging#/runtime/this-firefox`.

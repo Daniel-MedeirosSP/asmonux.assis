@@ -7,7 +7,7 @@ primeira abertura, com progresso, retomada e conferência de SHA-256 (`src-tauri
 o `llama-server` e o `sherpa-onnx-offline` já vêm dentro do app. Os scripts abaixo servem para
 desenvolvimento e para baixar também a voz de leitura (TTS).
 
-Os scripts automatizados baixam e validam os modelos locais em `~/.smartar/models/`:
+Os scripts automatizados baixam e validam os modelos locais em `~/.asmonux.assis/models/`:
 
 === "macOS / Linux"
 
@@ -42,7 +42,7 @@ vozes pt-BR do macOS:
 ### Escolha do modelo LLM (medições)
 
 Medido em MacBook Pro M2 Pro, 16 GB, `llama-server` 1.1.1 com os mesmos parâmetros do app
-(contexto 4096, GPU, prompt de sistema do Smartar, 6 perguntas em português):
+(contexto 4096, GPU, prompt de sistema do Asmonux.Assis, 6 perguntas em português):
 
 | Modelo (Q4_K_M) | Arquivo | Licença | Subida (1ª / seguintes) | Resposta média | Velocidade | Português |
 |---|---|---|---|---|---|---|

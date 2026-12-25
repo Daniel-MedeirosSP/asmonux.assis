@@ -1,4 +1,4 @@
-use crate::config::SmartarConfig;
+use crate::config::AsmonuxAssisConfig;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::process::{Child, Command, Stdio};
@@ -35,7 +35,7 @@ impl OfflineTtsEngine {
     /// Speaks text 100% offline:
     /// 1) Piper ONNX if binary + voice model are present
     /// 2) Native offline OS speech synthesizer fallback (`say` on macOS, SAPI on Windows, `espeak-ng` on Linux)
-    pub fn speak(&self, text: &str, cfg: &SmartarConfig) -> Result<TtsResult, TtsError> {
+    pub fn speak(&self, text: &str, cfg: &AsmonuxAssisConfig) -> Result<TtsResult, TtsError> {
         self.stop();
         let cleaned = text.trim();
         if cleaned.is_empty() {
@@ -54,8 +54,8 @@ impl OfflineTtsEngine {
         self.speak_native_offline(cleaned)
     }
 
-    fn speak_with_piper(&self, text: &str, cfg: &SmartarConfig) -> Result<TtsResult, TtsError> {
-        let wav_path = std::env::temp_dir().join(format!("smartar_tts_{}.wav", Uuid::new_v4()));
+    fn speak_with_piper(&self, text: &str, cfg: &AsmonuxAssisConfig) -> Result<TtsResult, TtsError> {
+        let wav_path = std::env::temp_dir().join(format!("asmonux_assis_tts_{}.wav", Uuid::new_v4()));
         let mut child = Command::new(&cfg.tts_binary_path)
             .arg("--model")
             .arg(&cfg.tts_voice_model_path)

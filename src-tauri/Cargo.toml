@@ -1,12 +1,12 @@
 [package]
-name = "smartar"
+name = "asmonux-assis"
 version = "0.1.0"
-description = "Smartar - Cross-platform offline desktop AI widget"
+description = "Asmonux.Assis - Cross-platform offline desktop AI widget"
 authors = ["igor-pompeo1 <igor.pompeo1@ibm.com>"]
 edition = "2021"
 
 [lib]
-name = "smartar_lib"
+name = "asmonux_assis_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

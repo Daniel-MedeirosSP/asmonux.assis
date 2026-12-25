@@ -13,7 +13,7 @@ O widget deve realizar pesquisas no navegador padrão (questionando o usuário s
    - **SafeSearch Forçado:** Injeta parâmetros estritos de SafeSearch nas URLs de DuckDuckGo (`kp=1`), Google (`safe=active`), Bing (`adlt=strict`), Brave (`safesearch=strict`) e Startpage (`prf=`).
    - **Anti-Prompt-Injection:** Remove `<script>`, `<style>`, comentários HTML e caracteres invisíveis; envolve conteúdo extraído em delimitadores `[UNTRUSTED_WEB_DATA]` sem permissão automática de escrita/shell.
 2. **BrowserBridge Local Autenticado (`127.0.0.1:47891`):**
-   - Servidor HTTP local exigindo header `X-Smartar-Token` (token gerado em `~/.smartar/config.json`).
+   - Servidor HTTP local exigindo header `X-Asmonux-Assis-Token` (token gerado em `~/.asmonux.assis/config.json`).
    - Extensões dedicadas em `extensions/chrome-edge/`, `extensions/firefox/` e `extensions/safari/` compartilhando extrator DOM (`extensions/shared/`) para capturar aba ativa autenticada, listas Top 10 e tabelas.
 
 ## Consequências

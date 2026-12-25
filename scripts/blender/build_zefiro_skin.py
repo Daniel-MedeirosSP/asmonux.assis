@@ -1,4 +1,4 @@
-"""Gera a skin "Zéfiro" em 3D (mago estelar, personagem original do Smartar).
+"""Gera a skin "Zéfiro" em 3D (mago estelar, personagem original do Asmonux.Assis).
 
 Modela o personagem com materiais PBR (pele com subsurface, túnica de veludo, ouro metálico), luz de
 três pontos e câmera em perspectiva. Para cada humor renderiza um loop curto — pálpebras que abrem e

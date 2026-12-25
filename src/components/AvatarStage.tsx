@@ -9,6 +9,7 @@ import {
 } from "../avatars/catalog";
 import type { Activity, AvatarMood } from "../types";
 import { ACTIVITY_LABELS } from "../utils/dailyRoutine";
+import { GlbAvatarViewport } from "./GlbAvatarViewport";
 
 export const BLINK_MS = 140;
 const FIDGETS = ["hop", "peek", "wiggle"] as const;
@@ -119,6 +120,10 @@ interface AvatarStageProps {
    * Processando ("thinking"), mostra o loop "working" da skin, se ela tiver um.
    */
   activity?: Activity | null;
+  /** Em listas de miniaturas, mostra o thumb estático para modelos 3D (evita múltiplos contextos WebGL). */
+  staticThumb?: boolean;
+  /** Permite arrastar para girar modelos 3D em 360° no preview. */
+  interactive3d?: boolean;
   onClick?: () => void;
 }
 
@@ -143,6 +148,8 @@ export const AvatarStage: React.FC<AvatarStageProps> = ({
   compact = false,
   size: sizeProp,
   activity,
+  staticThumb = false,
+  interactive3d = false,
   onClick,
 }) => {
   const avatar = findAvatar(avatarId);
@@ -151,10 +158,25 @@ export const AvatarStage: React.FC<AvatarStageProps> = ({
   const shown: Activity | null | undefined = mood === "thinking" ? "working" : activity ?? training;
   const routine =
     mood === "thinking" || RESTING_MOODS.includes(mood) ? activitySprite(avatar, shown) : undefined;
+  const isModel3d = avatar.kind === "model3d";
+  const effectiveActivity = routine || isModel3d ? shown ?? undefined : undefined;
+  const isShooting =
+    (effectiveActivity === "lunch" && Boolean(avatar.lunchLabel)) ||
+    (avatar.motionStyle === "patrol" && (effectiveActivity === "fight" || effectiveActivity === "dragon_ball"));
   const blinking = useBlink();
   const mouthOpen = useTalking(mood === "speaking");
-  const fidget = useFidget(mood === "idle" && !routine);
-  const label = routine && shown ? ACTIVITY_LABELS[shown] : MOOD_LABELS[mood];
+  const fidget = useFidget(mood === "idle" && !routine && avatar.motionStyle !== "patrol");
+  const baseLabel =
+    effectiveActivity === "lunch" && avatar.lunchLabel
+      ? avatar.lunchLabel
+      : routine && shown
+      ? ACTIVITY_LABELS[shown]
+      : isModel3d && shown
+      ? ACTIVITY_LABELS[shown]
+      : avatar.motionStyle === "patrol" && RESTING_MOODS.includes(mood)
+      ? "Andando"
+      : MOOD_LABELS[mood];
+  const label = baseLabel;
 
   const onKeyDown = onClick
     ? (e: React.KeyboardEvent) => {
@@ -180,11 +202,32 @@ export const AvatarStage: React.FC<AvatarStageProps> = ({
       data-blink={blinking}
       data-talk={mouthOpen}
       data-fidget={fidget ?? undefined}
-      data-activity={routine ? shown ?? undefined : undefined}
+      data-activity={routine ? shown ?? undefined : isModel3d && shown ? shown : undefined}
+      data-motion={avatar.motionStyle ?? undefined}
+      data-combat={isShooting ? "shoot" : undefined}
     >
       {/* Remonta a cada humor/rotina: entra com um "pop" e emenda o movimento contínuo. */}
-      <div key={routine ? shown : mood} className="avatar-motion" style={{ width: size, height: size }}>
-        {routine ? (
+      <div key={isModel3d ? avatar.id : routine ? shown : mood} className="avatar-motion" style={{ width: size, height: size }}>
+        {isModel3d ? (
+          staticThumb && avatar.thumbUrl ? (
+            <img
+              src={avatar.thumbUrl}
+              width={size}
+              height={size}
+              alt=""
+              draggable={false}
+              className="avatar-svg avatar-sprite"
+            />
+          ) : (
+            <GlbAvatarViewport
+              avatar={avatar}
+              mood={mood}
+              activity={shown}
+              size={size}
+              interactive={interactive3d}
+            />
+          )
+        ) : routine ? (
           <img
             src={routine}
             width={size}
