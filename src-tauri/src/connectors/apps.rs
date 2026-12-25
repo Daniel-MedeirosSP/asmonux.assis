@@ -87,6 +87,15 @@ pub fn open_target(target: &str) -> Result<String, String> {
     let is_url = normalized_url.is_some();
     let effective_target = normalized_url.as_deref().unwrap_or(&expanded);
 
+    // Se a LLM ou o usuário passou "<navegador> [-new-tab] <url>" (ex.: "firefox -new-tab https://get.adobe.com/reader/"),
+    // extrai o navegador + URL e abre a aba corretamente em vez de abrir o navegador em branco!
+    if !is_existing_path && !is_url {
+        if let Some((url, browser_opt)) = extract_browser_and_url_command(trimmed) {
+            let used = open_url_in_browser(&url, browser_opt.as_deref())?;
+            return Ok(format!("Abrindo {} no {} (nova aba).", url, used));
+        }
+    }
+
     // "internet" / "navegador" / "navegador padrão" / "browser" sempre abrem o navegador padrão real do S.O.!
     if !is_existing_path && !is_url {
         let norm = normalize(trimmed);
@@ -544,11 +553,10 @@ pub fn extract_website_open_request(raw: &str) -> Option<(String, Option<String>
 
     // 2. Frase natural com verbo de navegação + URL/domínio ("abra o site www.uol.com.br", "acesse uol.com.br")
     let nav_triggers = [
-        "abrir ", "abra ", "abre ", "acessar ", "acesse ", "acesso ", "entrar ", "entre ",
-        "ir para ", "ir pro ", "vai para ", "visitar ", "visite ", "carregar ", "carregue ",
-        "navegar ", "site ", "página ", "pagina ", "url ", "link ",
-        "open ", "visit ", "go to ", "goto ", "browse ", "website ",
-        "ir a ", "sitio ",
+        "abrir ", "abra ", "abre ", "acessar ", "acesse ", "acesso ", "acessa ", "entrar ",
+        "entre ", "entra ", "ir para ", "ir pro ", "vai para ", "vai pro ", "visitar ", "visite ",
+        "carregar ", "carregue ", "navegar ", "site ", "sie ", "página ", "pagina ", "url ",
+        "link ", "open ", "visit ", "go to ", "goto ", "browse ", "website ", "ir a ", "sitio ",
     ];
     if nav_triggers.iter().any(|t| lower.contains(t)) {
         for token in trimmed.split_whitespace() {
@@ -556,8 +564,66 @@ pub fn extract_website_open_request(raw: &str) -> Option<(String, Option<String>
                 return Some((url, explicit_browser));
             }
         }
+        // Também reconhece nomes populares quando o usuário escreve "site da uol", "site da adobe", etc.
+        const KNOWN_SITES: &[(&str, &str)] = &[
+            ("uol", "https://www.uol.com.br"),
+            ("globo", "https://www.globo.com"),
+            ("g1", "https://g1.globo.com"),
+            ("youtube", "https://www.youtube.com"),
+            ("google", "https://www.google.com"),
+            ("gmail", "https://mail.google.com"),
+            ("github", "https://github.com"),
+            ("adobe", "https://www.adobe.com"),
+            ("wikipedia", "https://pt.wikipedia.org"),
+            ("amazon", "https://www.amazon.com.br"),
+            ("mercadolivre", "https://www.mercadolivre.com.br"),
+            ("mercado livre", "https://www.mercadolivre.com.br"),
+            ("netflix", "https://www.netflix.com"),
+            ("whatsapp", "https://web.whatsapp.com"),
+            ("chatgpt", "https://chatgpt.com"),
+            ("reddit", "https://www.reddit.com"),
+            ("linkedin", "https://www.linkedin.com"),
+            ("instagram", "https://www.instagram.com"),
+            ("spotify", "https://open.spotify.com"),
+        ];
+        if lower.contains("site ")
+            || lower.contains("sie ")
+            || lower.contains("página ")
+            || lower.contains("pagina ")
+            || lower.contains("acess")
+            || explicit_browser.is_some()
+        {
+            for (keyword, url) in KNOWN_SITES {
+                if lower.split_whitespace().any(|w| w.trim_matches(|c: char| !c.is_alphanumeric()) == *keyword)
+                    || (keyword.contains(' ') && lower.contains(keyword))
+                {
+                    return Some(((*url).to_string(), explicit_browser));
+                }
+            }
+        }
     }
     None
+}
+
+/// Extrai `(url, browser)` de comandos como `"firefox -new-tab https://get.adobe.com/reader/"`
+/// ou `"google-chrome https://uol.com.br"` gerados pela LLM ou digitados pelo usuário.
+fn extract_browser_and_url_command(raw: &str) -> Option<(String, Option<String>)> {
+    let mut found_url: Option<String> = None;
+    let mut found_browser: Option<String> = None;
+    for token in raw.split_whitespace() {
+        if found_url.is_none() {
+            if let Some(u) = normalize_web_url(token) {
+                found_url = Some(u);
+                continue;
+            }
+        }
+        if found_browser.is_none() {
+            if let Some(kind) = BrowserKind::from_name(token) {
+                found_browser = Some(kind.display_name().to_string());
+            }
+        }
+    }
+    found_url.map(|u| (u, found_browser))
 }
 
 fn expand_tilde(path: &str) -> String {
@@ -711,5 +777,20 @@ mod tests {
             Some("https://uol.com.br/esporte".to_string())
         );
         assert_eq!(normalize_web_url("firefox"), None);
+        assert_eq!(
+            extract_browser_and_url_command("firefox -new-tab https://get.adobe.com/reader/"),
+            Some((
+                "https://get.adobe.com/reader/".to_string(),
+                Some("Firefox".to_string()),
+            ))
+        );
+        assert_eq!(
+            extract_website_open_request("acesso o sie da adobe pelo firefox"),
+            Some(("https://www.adobe.com".to_string(), Some("firefox".to_string())))
+        );
+        assert_eq!(
+            extract_website_open_request("acessar o uol.com.br no firefox"),
+            Some(("https://uol.com.br".to_string(), Some("firefox".to_string())))
+        );
     }
 }
