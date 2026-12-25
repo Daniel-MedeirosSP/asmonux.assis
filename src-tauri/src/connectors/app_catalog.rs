@@ -293,19 +293,57 @@ const SYNONYMS: &[(&str, &str)] = &[
     ("notas", "gnote"),
     ("terminal", "gnome terminal"),
     ("terminal", "ptyxis"),
-    // Office (Windows/macOS + LibreOffice Linux)
+    // Office (Windows/macOS + LibreOffice Linux — PT/EN/ES)
     ("excel", "microsoft excel"),
     ("excel", "libreoffice calc"),
     ("planilha", "libreoffice calc"),
     ("planilha", "microsoft excel"),
     ("planilhas", "libreoffice calc"),
+    ("planilhas", "microsoft excel"),
+    ("spreadsheet", "libreoffice calc"),
+    ("spreadsheet", "microsoft excel"),
+    ("spreadsheets", "libreoffice calc"),
+    ("spreadsheets", "microsoft excel"),
+    ("hoja de calculo", "libreoffice calc"),
     ("word", "microsoft word"),
     ("word", "libreoffice writer"),
+    ("documento", "libreoffice writer"),
+    ("documento", "microsoft word"),
+    ("documentos", "libreoffice writer"),
+    ("documentos", "microsoft word"),
     ("powerpoint", "microsoft powerpoint"),
     ("powerpoint", "libreoffice impress"),
     ("ppt", "microsoft powerpoint"),
     ("ppt", "libreoffice impress"),
+    ("pptx", "microsoft powerpoint"),
+    ("pptx", "libreoffice impress"),
+    ("impress", "libreoffice impress"),
+    ("impress", "microsoft powerpoint"),
+    ("slide", "libreoffice impress"),
+    ("slide", "microsoft powerpoint"),
     ("slides", "libreoffice impress"),
+    ("slides", "microsoft powerpoint"),
+    ("slides", "keynote"),
+    ("apresentacao", "libreoffice impress"),
+    ("apresentacao", "microsoft powerpoint"),
+    ("apresentacao", "keynote"),
+    ("apresentacoes", "libreoffice impress"),
+    ("apresentacoes", "microsoft powerpoint"),
+    ("apresentacoes", "keynote"),
+    ("apresentacao de slides", "libreoffice impress"),
+    ("apresentacao de slides", "microsoft powerpoint"),
+    ("presentation", "libreoffice impress"),
+    ("presentation", "microsoft powerpoint"),
+    ("presentation", "keynote"),
+    ("presentations", "libreoffice impress"),
+    ("presentations", "microsoft powerpoint"),
+    ("presentations", "keynote"),
+    ("presentacion", "libreoffice impress"),
+    ("presentacion", "microsoft powerpoint"),
+    ("presentaciones", "libreoffice impress"),
+    ("presentaciones", "microsoft powerpoint"),
+    ("keynote", "libreoffice impress"),
+    ("keynote", "microsoft powerpoint"),
     // Navegadores e comunicação
     ("navegador", "google chrome"),
     ("navegador", "firefox"),
@@ -1552,6 +1590,12 @@ mod tests {
         assert_eq!(pick("excel").as_deref(), Some("LibreOffice Calc"));
         assert_eq!(pick("word").as_deref(), Some("LibreOffice Writer"));
         assert_eq!(pick("slides").as_deref(), Some("LibreOffice Impress"));
+        assert_eq!(pick("apresentação").as_deref(), Some("LibreOffice Impress"));
+        assert_eq!(pick("apresentações").as_deref(), Some("LibreOffice Impress"));
+        assert_eq!(pick("apresentação de slides").as_deref(), Some("LibreOffice Impress"));
+        assert_eq!(pick("presentation").as_deref(), Some("LibreOffice Impress"));
+        assert_eq!(pick("powerpoint").as_deref(), Some("LibreOffice Impress"));
+        assert_eq!(pick("impress").as_deref(), Some("LibreOffice Impress"));
         assert_eq!(pick("dbeaver").as_deref(), Some("dbeaver-ce"));
         assert_eq!(pick("obs").as_deref(), Some("OBS Studio"));
         assert_eq!(pick("pzz").as_deref(), Some("PZZ Tools"));

@@ -191,7 +191,14 @@ fn map_friendly_app_name(input: &str) -> &str {
         if lower.contains("word") {
             return "Microsoft Word";
         }
-        if lower.contains("powerpoint") || lower.contains("ppt") {
+        if lower.contains("powerpoint")
+            || lower.contains("ppt")
+            || lower.contains("impress")
+            || lower.contains("apresenta")
+            || lower.contains("slide")
+            || lower.contains("presentation")
+            || lower.contains("presentaci")
+        {
             return "Microsoft PowerPoint";
         }
         if lower.contains("terminal") {
@@ -223,7 +230,14 @@ fn map_friendly_app_name(input: &str) -> &str {
         if lower.contains("word") {
             return "winword";
         }
-        if lower.contains("powerpoint") || lower.contains("ppt") {
+        if lower.contains("powerpoint")
+            || lower.contains("ppt")
+            || lower.contains("impress")
+            || lower.contains("apresenta")
+            || lower.contains("slide")
+            || lower.contains("presentation")
+            || lower.contains("presentaci")
+        {
             return "powerpnt";
         }
         if lower.contains("powershell") {
@@ -252,7 +266,14 @@ fn map_friendly_app_name(input: &str) -> &str {
         if lower.contains("word") || lower.contains("writer") {
             return "libreoffice";
         }
-        if lower.contains("powerpoint") || lower.contains("impress") {
+        if lower.contains("powerpoint")
+            || lower.contains("ppt")
+            || lower.contains("impress")
+            || lower.contains("apresenta")
+            || lower.contains("slide")
+            || lower.contains("presentation")
+            || lower.contains("presentaci")
+        {
             return "libreoffice";
         }
         if lower.contains("chrome") {
