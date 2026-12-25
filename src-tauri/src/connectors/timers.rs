@@ -503,6 +503,19 @@ fn classify_single_timer_action(raw: &str, lower: &str) -> Option<TimerAction> {
         "alarms",
         "alarma",
         "alarmas",
+        "alerta",
+        "alertas",
+        "alert",
+        "alerts",
+        "aleta",
+        "aviso",
+        "avisos",
+        "lembrete",
+        "lembretes",
+        "reminder",
+        "reminders",
+        "recordatorio",
+        "recordatorios",
         "timer",
         "timers",
         "temporizador",
@@ -676,7 +689,7 @@ fn classify_single_timer_action(raw: &str, lower: &str) -> Option<TimerAction> {
 fn extract_cancel_query(raw: &str) -> String {
     static CANCEL_NOISE_RE: Lazy<Regex> = Lazy::new(|| {
         Regex::new(
-            r"(?i)\b(cancelar|cancela|cancel|parar|para|stop|desativar|desativa|remover|remove|delete|clear|apagar|apaga|encerrar|encerra|limpar|borrar|quitar|o|a|os|as|um|uma|the|my|meus|minhas|mis|do|da|de|del|of|for|alarme|alarmes|alarm|alarms|alarma|alarmas|timer|timers|temporizador|despertador|contador|cronometro|cronômetro|ativo|ativos|active|por|favor|please)\b",
+            r"(?i)\b(cancelar|cancela|cancel|parar|para|stop|desativar|desativa|remover|remove|delete|clear|apagar|apaga|encerrar|encerra|limpar|borrar|quitar|o|a|os|as|um|uma|the|my|meus|minhas|mis|do|da|de|del|of|for|alarme|alarmes|alarm|alarms|alarma|alarmas|alerta|alertas|alert|alerts|aleta|aviso|avisos|lembrete|lembretes|reminder|reminders|recordatorio|recordatorios|timer|timers|temporizador|despertador|contador|cronometro|cronômetro|ativo|ativos|active|por|favor|please)\b",
         )
         .unwrap()
     });
@@ -695,7 +708,7 @@ fn extract_timer_label(raw: &str) -> String {
     let cleaned = CLOCK_TIME_RE.replace_all(&cleaned, " ");
     static NOISE_RE: Lazy<Regex> = Lazy::new(|| {
         Regex::new(
-            r"(?i)\b(agendar|agende|agenda|criar|crie|cria|colocar|coloca|coloque|definir|defina|marcar|marque|ativar|ativa|ative|iniciar|inicia|inicie|configurar|configure|programar|programe|botar|bota|set|create|start|add|schedule|pon|poner|crear|programa|um|uma|o|a|an|the|un|una|alarme|alarmes|alarm|alarms|alarma|alarmas|timer|timers|temporizador|despertador|contador|cronometro|cronômetro|contagem|regressiva|countdown|me|avise|avisa|avisar|lembre|lembra|lembrete|remind|notify|wake|avísame|avisame|recuérdame|recuerdame|daqui|em|in|en|de|for|to|para|pra|por|favor|please|com|with|con|nome|titulo|título|chamado|called|sobre|about|e|and|y|às|as|at|las)\b",
+            r"(?i)\b(agendar|agende|agenda|criar|crie|cria|colocar|coloca|coloque|definir|defina|marcar|marque|ativar|ativa|ative|iniciar|inicia|inicie|configurar|configure|programar|programe|botar|bota|set|create|start|add|schedule|pon|poner|crear|programa|um|uma|o|a|an|the|un|una|alarme|alarmes|alarm|alarms|alarma|alarmas|alerta|alertas|alert|alerts|aleta|aviso|avisos|lembrete|lembretes|reminder|reminders|recordatorio|recordatorios|timer|timers|temporizador|despertador|contador|cronometro|cronômetro|contagem|regressiva|countdown|me|avise|avisa|avisar|lembre|lembra|remind|notify|wake|avísame|avisame|recuérdame|recuerdame|daqui|em|in|en|de|for|to|para|pra|por|favor|please|com|with|con|nome|titulo|título|chamado|called|sobre|about|e|and|y|às|as|at|las)\b",
         )
         .unwrap()
     });
@@ -834,6 +847,17 @@ mod tests {
 
     #[test]
     fn parses_countdown_alarms_in_pt_en_es_and_batch() {
+        assert_eq!(
+            classify_timer_action(
+                "crie um alerta para 2 minutos",
+                "crie um alerta para 2 minutos",
+            ),
+            Some(TimerAction::SetCountdown {
+                duration_secs: 120,
+                label: String::new(),
+            })
+        );
+
         assert_eq!(
             classify_timer_action(
                 "agendar um alarme para 10 minutos",

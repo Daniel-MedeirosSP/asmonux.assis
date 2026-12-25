@@ -249,10 +249,11 @@ const CLOSE_VERBS: &[&str] = &[
     "fechar", "feche", "fecha", "encerrar", "encerre", "encerra", "finalizar", "finalize", "finaliza",
     "sair do", "sair da", "saia do", "saia da", "quit", "close",
 ];
-// Artigos e tipos que vêm antes do nome ("o app", "a ferramenta", "a planilha").
+// Artigos, preposições e tipos que vêm antes do nome ("o app de", "a ferramenta", "a planilha").
 const OPEN_FILLERS: &[&str] = &[
-    "pra mim", "para mim", "o", "a", "os", "as", "the", "meu", "minha", "aplicativo", "app",
-    "programa", "ferramenta", "software", "planilha", "arquivo", "documento", "apresentação", "apresentacao",
+    "pra mim", "para mim", "o", "a", "os", "as", "de", "do", "da", "dos", "das", "the", "meu",
+    "minha", "aplicativo", "app", "programa", "ferramenta", "software", "planilha", "arquivo",
+    "documento", "apresentação", "apresentacao",
 ];
 const OPEN_TRAILERS: &[&str] = &["por favor", "pra mim", "para mim", "agora"];
 
