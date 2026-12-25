@@ -55,6 +55,9 @@ jobs:
           sudo apt-get install -y \
             libwebkit2gtk-4.1-dev \
             libayatana-appindicator3-dev \
+            libgtk-3-dev \
+            libssl-dev \
+            libxdo-dev \
             librsvg2-dev \
             patchelf \
             libasound2-dev \
@@ -83,6 +86,8 @@ jobs:
           node scripts/fetch-sherpa.mjs ${{ matrix.runtime_target }}
 
       - name: Build Tauri installers (${{ matrix.name }})
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
         run: npx tauri build --config src-tauri/tauri.bundle.conf.json ${{ matrix.tauri_args }}
 
       - name: Upload installers to GitHub Release
@@ -99,6 +104,7 @@ jobs:
               src-tauri/target/release/bundle/deb/*.deb
               src-tauri/target/release/bundle/rpm/*.rpm
               src-tauri/target/release/bundle/appimage/*.AppImage
+              src-tauri/target/release/bundle/pacman/*.tar.gz
             )
           elif [ "${{ runner.os }}" = "Windows" ]; then
             FILES+=(
