@@ -83,7 +83,9 @@ pub fn open_target(target: &str) -> Result<String, String> {
 
     let expanded = expand_tilde(trimmed);
     let is_existing_path = Path::new(&expanded).exists();
-    let is_url = trimmed.starts_with("http://") || trimmed.starts_with("https://");
+    let normalized_url = normalize_web_url(trimmed);
+    let is_url = normalized_url.is_some();
+    let effective_target = normalized_url.as_deref().unwrap_or(&expanded);
 
     // "internet" / "navegador" / "navegador padrão" / "browser" sempre abrem o navegador padrão real do S.O.!
     if !is_existing_path && !is_url {
@@ -109,15 +111,15 @@ pub fn open_target(target: &str) -> Result<String, String> {
 
     #[cfg(target_os = "macos")]
     {
-        if is_existing_path || trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        if is_existing_path || is_url {
             let status = Command::new("open")
-                .arg(&expanded)
+                .arg(effective_target)
                 .status()
                 .map_err(|e| e.to_string())?;
             if status.success() {
-                return Ok(format!("Aberto no macOS: {}", expanded));
+                return Ok(format!("Aberto no macOS: {}", effective_target));
             }
-            return Err(format!("Falha ao abrir '{}'", expanded));
+            return Err(format!("Falha ao abrir '{}'", effective_target));
         }
 
         let mapped_app = map_friendly_app_name(trimmed);
@@ -136,7 +138,7 @@ pub fn open_target(target: &str) -> Result<String, String> {
     #[cfg(target_os = "windows")]
     {
         let mapped = if is_existing_path || is_url {
-            expanded.as_str()
+            effective_target
         } else {
             map_friendly_app_name(trimmed)
         };
@@ -156,20 +158,51 @@ pub fn open_target(target: &str) -> Result<String, String> {
 
     #[cfg(target_os = "linux")]
     {
-        if is_existing_path || trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        if is_existing_path || is_url {
             let status = Command::new("xdg-open")
-                .arg(&expanded)
+                .arg(effective_target)
                 .status()
                 .map_err(|e| e.to_string())?;
             if status.success() {
-                return Ok(format!("Aberto no Linux: {}", expanded));
+                return Ok(format!("Aberto no Linux: {}", effective_target));
             }
-            return Err(format!("Falha ao abrir '{}'", expanded));
+            return Err(format!("Falha ao abrir '{}'", effective_target));
         }
         let mapped = map_friendly_app_name(trimmed).to_lowercase();
         let child = Command::new(&mapped).spawn().map_err(|_| not_found())?;
         return Ok(format!("Aplicativo '{}' iniciado (PID {}).", mapped, child.id()));
     }
+}
+
+/// Reconhece URLs com ou sem protocolo (`https://...`, `www.uol.com.br`, `github.com/user`).
+fn normalize_web_url(raw: &str) -> Option<String> {
+    let s = raw.trim().trim_matches(|c| matches!(c, '"' | '\'' | '<' | '>'));
+    if s.is_empty() || s.contains(char::is_whitespace) {
+        return None;
+    }
+    if s.starts_with("http://") || s.starts_with("https://") {
+        return Some(s.to_string());
+    }
+    let lower = s.to_lowercase();
+    if lower.starts_with("www.") && lower.len() > 5 && lower[4..].contains('.') {
+        return Some(format!("https://{}", s));
+    }
+    let host = lower.split('/').next().unwrap_or("");
+    const COMMON_TLDS: &[&str] = &[
+        ".com", ".com.br", ".org", ".net", ".gov", ".gov.br", ".edu", ".edu.br", ".io", ".dev",
+        ".app", ".ai", ".br", ".pt", ".es", ".co", ".me", ".tv", ".info", ".gg",
+    ];
+    if host.len() >= 4
+        && !host.starts_with('.')
+        && !host.ends_with('.')
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+        && COMMON_TLDS.iter().any(|tld| host.ends_with(tld))
+    {
+        return Some(format!("https://{}", s));
+    }
+    None
 }
 
 fn expand_tilde(path: &str) -> String {
@@ -301,5 +334,27 @@ fn map_friendly_app_name(input: &str) -> &str {
             return "nautilus";
         }
         return input;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_web_urls_with_and_without_scheme() {
+        assert_eq!(
+            normalize_web_url("www.uol.com.br"),
+            Some("https://www.uol.com.br".to_string())
+        );
+        assert_eq!(
+            normalize_web_url("https://github.com"),
+            Some("https://github.com".to_string())
+        );
+        assert_eq!(
+            normalize_web_url("uol.com.br/esporte"),
+            Some("https://uol.com.br/esporte".to_string())
+        );
+        assert_eq!(normalize_web_url("firefox"), None);
     }
 }

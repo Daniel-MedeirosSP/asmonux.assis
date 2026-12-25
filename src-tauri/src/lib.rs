@@ -31,6 +31,7 @@ use connectors::calendar::{
     add_calendar_event, execute_calendar_action, list_calendar_events, open_system_calendar,
     CalendarEvent,
 };
+use connectors::notifications::{send_os_notification, OsNotificationRequest};
 use connectors::office::{read_office_document, write_minimal_docx, write_xlsx_rows, OfficeReadResult};
 use connectors::terminal::{execute_terminal_command, TerminalExecutionResult};
 use connectors::timers::{
@@ -153,6 +154,12 @@ async fn run_model_install(app: tauri::AppHandle, first_run: bool) {
             let model_path = state.config.read().await.llm_model_path.clone();
             state.llm.refresh_model(model_path).await;
             let _ = app.emit("llm-status-changed", &state.llm.status().await);
+            std::thread::spawn(|| {
+                let _ = send_os_notification(&OsNotificationRequest::info(
+                    "Asmonux.Assis",
+                    "Modelo de IA offline pronto para uso.",
+                ));
+            });
         }
         Err(InstallError::Cancelled) => {}
         Err(err) => state.logger.log_error(ErrorLogEntry {
@@ -381,7 +388,6 @@ async fn send_message(
             let locale = state.system_locale.locale;
             let schedule_one = |dur_secs: u64, lbl: String| -> ActiveTimerSnapshot {
                 let app_fire = app.clone();
-                let raise_fire = state.raising_flag.clone();
                 let timers_fire = state.timers.clone();
                 let final_lbl = if lbl.trim().is_empty() {
                     default_alarm_label(locale).to_string()
@@ -394,7 +400,7 @@ async fn send_message(
                         let _ = app_fire.emit("timers-updated", &remaining);
                         let _ = app_fire.emit("ringing-updated", &timers_fire.list_ringing());
                         let _ = app_fire.emit("timer-fired", &ev);
-                        bring_window_to_front(&app_fire, &raise_fire);
+                        pin_window_for_ringing(&app_fire);
                     })
             };
 
@@ -419,6 +425,13 @@ async fn send_message(
                             snap.label, dur, snap.fires_at_hm, total_active
                         ),
                     };
+                    let notif_body = reply_text.clone();
+                    std::thread::spawn(move || {
+                        let _ = send_os_notification(&OsNotificationRequest::info(
+                            "Asmonux.Assis",
+                            notif_body,
+                        ));
+                    });
                     state.consecutive_errors.store(0, Ordering::Relaxed);
                 }
                 TimerAction::SetClockAlarm { hour, minute, label } => {
@@ -442,6 +455,13 @@ async fn send_message(
                                 snap.label, hour, minute, dur, total_active
                             ),
                         };
+                        let notif_body = reply_text.clone();
+                        std::thread::spawn(move || {
+                            let _ = send_os_notification(&OsNotificationRequest::info(
+                                "Asmonux.Assis",
+                                notif_body,
+                            ));
+                        });
                         state.consecutive_errors.store(0, Ordering::Relaxed);
                     } else {
                         reply_text = match locale {
@@ -556,6 +576,7 @@ async fn send_message(
                 TimerAction::DismissRinging => {
                     let dismissed = state.timers.dismiss_ringing(None);
                     let _ = app.emit("ringing-updated", &state.timers.list_ringing());
+                    sync_ringing_window_pin(&app);
                     reply_text = match (locale, dismissed.is_empty()) {
                         (AppLocale::Pt, false) => "Alarme parado.".to_string(),
                         (AppLocale::Pt, true) => "Nenhum alarme tocando no momento.".to_string(),
@@ -569,6 +590,7 @@ async fn send_message(
                 TimerAction::SnoozeRinging { duration_secs } => {
                     let dismissed = state.timers.dismiss_ringing(None);
                     let _ = app.emit("ringing-updated", &state.timers.list_ringing());
+                    sync_ringing_window_pin(&app);
                     let base_label = dismissed
                         .last()
                         .map(|d| d.label.clone())
@@ -582,7 +604,35 @@ async fn send_message(
                         AppLocale::En => format!("💤 Snoozed '{}' for {} (fires at {}).", snap.label, dur, snap.fires_at_hm),
                         AppLocale::Es => format!("💤 Alarma '{}' pospuesta por {} (suena a las {}).", snap.label, dur, snap.fires_at_hm),
                     };
+                    let notif_body = reply_text.clone();
+                    std::thread::spawn(move || {
+                        let _ = send_os_notification(&OsNotificationRequest::info(
+                            "Asmonux.Assis",
+                            notif_body,
+                        ));
+                    });
                     state.consecutive_errors.store(0, Ordering::Relaxed);
+                }
+            }
+        }
+        FastIntent::OsNotification { title, message } => {
+            intent_label = "os_notification".to_string();
+            let locale = state.system_locale.locale;
+            let req = OsNotificationRequest::alarm(&title, &message);
+            let res = tauri::async_runtime::spawn_blocking(move || send_os_notification(&req))
+                .await
+                .map_err(|e| e.to_string())?;
+            match res {
+                Ok(_) => {
+                    reply_text = match locale {
+                        AppLocale::Pt => format!("🔔 Aviso enviado para o sistema operacional: \"{}\".", message),
+                        AppLocale::En => format!("🔔 System notification sent: \"{}\".", message),
+                        AppLocale::Es => format!("🔔 Aviso enviado al sistema operativo: \"{}\".", message),
+                    };
+                    state.consecutive_errors.store(0, Ordering::Relaxed);
+                }
+                Err(err) => {
+                    reply_text = err;
                 }
             }
         }
@@ -1562,6 +1612,16 @@ fn cancel_all_timers(
 }
 
 #[tauri::command]
+fn notify_os(title: String, body: String, critical: Option<bool>) -> Result<(), String> {
+    let req = if critical.unwrap_or(false) {
+        OsNotificationRequest::alarm(title, body)
+    } else {
+        OsNotificationRequest::info(title, body)
+    };
+    send_os_notification(&req).map(|_| ())
+}
+
+#[tauri::command]
 fn list_ringing_alarms(state: State<'_, AppState>) -> Vec<TimerFiredEvent> {
     state.timers.list_ringing()
 }
@@ -1575,6 +1635,7 @@ fn dismiss_ringing_alarm(
     let _ = state.timers.dismiss_ringing(id.as_deref());
     let remaining = state.timers.list_ringing();
     let _ = app.emit("ringing-updated", &remaining);
+    sync_ringing_window_pin(&app);
     Ok(remaining)
 }
 
@@ -1589,23 +1650,54 @@ fn snooze_ringing_alarm(
     let dismissed = state.timers.dismiss_ringing(id.as_deref());
     let remaining_ringing = state.timers.list_ringing();
     let _ = app.emit("ringing-updated", &remaining_ringing);
+    sync_ringing_window_pin(&app);
     let label = dismissed
         .last()
         .map(|d| d.label.clone())
         .unwrap_or_else(|| default_alarm_label(locale).to_string());
     let secs = duration_secs.unwrap_or(300).max(10);
     let app_fire = app.clone();
-    let raise_fire = state.raising_flag.clone();
     let timers_fire = state.timers.clone();
     state.timers.schedule(secs, label, locale, move |ev, remaining| {
         let _ = app_fire.emit("timers-updated", &remaining);
         let _ = app_fire.emit("ringing-updated", &timers_fire.list_ringing());
         let _ = app_fire.emit("timer-fired", &ev);
-        bring_window_to_front(&app_fire, &raise_fire);
+        pin_window_for_ringing(&app_fire);
     });
     let active = state.timers.list_active();
     let _ = app.emit("timers-updated", &active);
     Ok(active)
+}
+
+/// Enquanto um alarme está tocando, mantém a janela visível por cima dos outros apps
+/// (inclusive sobre janelas maximizadas no GNOME/Windows/macOS) até o usuário clicar em Parar/Soneca.
+fn pin_window_for_ringing(app: &tauri::AppHandle) {
+    let app_handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Some(w) = app_handle.get_webview_window("main") {
+            let _ = w.unminimize();
+            let _ = w.show();
+            let _ = w.set_always_on_top(true);
+            let _ = w.set_focus();
+        }
+    });
+}
+
+/// Restaura a preferência `always_on_top` do usuário assim que não houver mais alarmes tocando.
+fn sync_ringing_window_pin(app: &tauri::AppHandle) {
+    let app_handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let Some(state) = app_handle.try_state::<AppState>() else {
+            return;
+        };
+        if state.timers.has_ringing() {
+            return;
+        }
+        let saved_on_top = state.config.read().await.always_on_top;
+        if let Some(w) = app_handle.get_webview_window("main") {
+            let _ = w.set_always_on_top(saved_on_top);
+        }
+    });
 }
 
 #[tauri::command]
@@ -1626,7 +1718,7 @@ fn bring_window_to_front(app: &tauri::AppHandle, raising: &Arc<AtomicBool>) {
     let flag = raising.clone();
     tauri::async_runtime::spawn(async move {
         let keep_on_top = if let Some(state) = app_handle.try_state::<AppState>() {
-            state.config.read().await.always_on_top
+            state.config.read().await.always_on_top || state.timers.has_ringing()
         } else {
             false
         };
@@ -1642,7 +1734,7 @@ fn bring_window_to_front(app: &tauri::AppHandle, raising: &Arc<AtomicBool>) {
             if !keep_on_top {
                 tokio::time::sleep(Duration::from_millis(90)).await;
                 let still_normal = if let Some(state) = app_handle.try_state::<AppState>() {
-                    !state.config.read().await.always_on_top
+                    !state.config.read().await.always_on_top && !state.timers.has_ringing()
                 } else {
                     true
                 };
@@ -1721,17 +1813,15 @@ pub fn run() {
             let system_locale = detect_system_locale();
             let timers = TimerManager::with_data_dir(&cfg.data_dir);
             let restore_app = app.handle().clone();
-            let restore_raise = raising_flag.clone();
             let restore_timers = timers.clone();
             let restored_timers = timers.restore_from_disk(system_locale.locale, move || {
                 let app_fire = restore_app.clone();
-                let raise_fire = restore_raise.clone();
                 let timers_fire = restore_timers.clone();
                 Box::new(move |ev, remaining| {
                     let _ = app_fire.emit("timers-updated", &remaining);
                     let _ = app_fire.emit("ringing-updated", &timers_fire.list_ringing());
                     let _ = app_fire.emit("timer-fired", &ev);
-                    bring_window_to_front(&app_fire, &raise_fire);
+                    pin_window_for_ringing(&app_fire);
                 })
             });
             if !restored_timers.is_empty() {
@@ -1852,6 +1942,7 @@ pub fn run() {
             list_ringing_alarms,
             dismiss_ringing_alarm,
             snooze_ringing_alarm,
+            notify_os,
             log_quick_action,
             get_model_install_status,
             install_model,

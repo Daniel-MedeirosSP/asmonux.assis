@@ -59,7 +59,7 @@ export const QuickBox: React.FC<QuickBoxProps> = ({
   busy,
 }) => (
   <div
-    className="quick-box"
+    className={`quick-box ${timerRinging ? "ringing" : ""}`}
     data-testid="quick-box"
     onKeyDown={(e) => {
       if (e.key === "Escape") onClose();

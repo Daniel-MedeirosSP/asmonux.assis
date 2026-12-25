@@ -87,32 +87,54 @@ function formatCountdown(remainingMs: number): string {
   return h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
 }
 
-function playAlarmChime(): void {
+let sharedAlarmAudioCtx: AudioContext | null = null;
+
+function ensureAlarmAudioContext(): AudioContext | null {
   try {
     const AudioCtx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    // Toque harmônico ascendente estilo Alexa (C5 -> E5 -> G5 -> C6)
-    const notes = [523.25, 659.25, 783.99, 1046.5];
-    notes.forEach((freq, idx) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "triangle";
-      osc.frequency.value = freq;
-      const start = ctx.currentTime + idx * 0.14;
-      gain.gain.setValueAtTime(0.001, start);
-      gain.gain.exponentialRampToValueAtTime(0.24, start + 0.025);
-      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.32);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(start);
-      osc.stop(start + 0.34);
-    });
-    window.setTimeout(() => {
-      ctx.close().catch(() => {});
-    }, 1200);
+    if (!AudioCtx) return null;
+    if (!sharedAlarmAudioCtx || sharedAlarmAudioCtx.state === "closed") {
+      sharedAlarmAudioCtx = new AudioCtx();
+    }
+    if (sharedAlarmAudioCtx.state === "suspended") {
+      sharedAlarmAudioCtx.resume().catch(() => {});
+    }
+    return sharedAlarmAudioCtx;
+  } catch {
+    return null;
+  }
+}
+
+function playAlarmChime(): void {
+  try {
+    const ctx = ensureAlarmAudioContext();
+    if (!ctx) return;
+    const triggerNotes = () => {
+      // Toque harmônico ascendente estilo Alexa (C5 -> E5 -> G5 -> C6)
+      const notes = [523.25, 659.25, 783.99, 1046.5];
+      const base = ctx.currentTime + 0.01;
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "triangle";
+        osc.frequency.value = freq;
+        const start = base + idx * 0.14;
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.exponentialRampToValueAtTime(0.32, start + 0.025);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.34);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.36);
+      });
+    };
+    if (ctx.state === "suspended") {
+      ctx.resume().then(triggerNotes).catch(() => {});
+    } else {
+      triggerNotes();
+    }
   } catch {
     // Web Audio indisponível no ambiente de teste
   }
@@ -270,6 +292,13 @@ export const App: React.FC = () => {
         setRingingAlarms(ev.payload);
       }
     });
+    // Desbloqueia o AudioContext no primeiro clique ou tecla para o WebKitGTK/Safari permitir o toque do alarme.
+    const unlockAudio = () => {
+      ensureAlarmAudioContext();
+    };
+    window.addEventListener("pointerdown", unlockAudio, { passive: true });
+    window.addEventListener("keydown", unlockAudio, { passive: true });
+
     const unlistenTimerFired = listen<TimerFiredEvent>("timer-fired", (ev) => {
       const msg = ev.payload?.message || "⏰ Alarme disparado!";
       if (ev.payload) {
@@ -277,6 +306,7 @@ export const App: React.FC = () => {
           prev.some((r) => r.id === ev.payload.id) ? prev : [...prev, ev.payload]
         );
       }
+      setShowQuickTimers(true);
       setMood("smile");
       setQuickActive(null);
       setQuickReply(msg);
@@ -287,6 +317,8 @@ export const App: React.FC = () => {
       setWidgetMode((prev) => (prev === "avatar" ? "quick" : prev));
     });
     return () => {
+      window.removeEventListener("pointerdown", unlockAudio);
+      window.removeEventListener("keydown", unlockAudio);
       unlistenLlm.then((u) => u()).catch(() => {});
       unlistenTimers.then((u) => u()).catch(() => {});
       unlistenRinging.then((u) => u()).catch(() => {});
@@ -344,7 +376,7 @@ export const App: React.FC = () => {
     const observer = new ResizeObserver(fit);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [widgetMode]);
+  }, [widgetMode, ringingAlarms.length, activeTimers.length]);
 
   const switchWidgetMode = (mode: WidgetMode) => {
     document.documentElement.dataset.widgetMode = mode;
@@ -958,6 +990,8 @@ export const App: React.FC = () => {
         </div>
       </header>
 
+      {renderRingingBanner("panel")}
+
       <nav className="widget-tabs">
         <button
           type="button"
@@ -1006,7 +1040,6 @@ export const App: React.FC = () => {
           </div>
 
           <ModelSetupCard install={modelInstall} />
-          {renderRingingBanner("panel")}
           {renderTimerStrip("panel")}
           <main className="chat-feed">
             {messages.map((m) => (

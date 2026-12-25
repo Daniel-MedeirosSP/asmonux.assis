@@ -1,5 +1,6 @@
 use crate::connectors::asmonux::AsmonuxAction;
 use crate::connectors::calendar::CalendarAction;
+use crate::connectors::notifications::parse_os_notification_command;
 use crate::connectors::timers::{classify_timer_action, TimerAction};
 use crate::math_eval::try_evaluate_math_batch;
 use serde::{Deserialize, Serialize};
@@ -10,6 +11,7 @@ pub enum FastIntent {
     SystemTelemetry,
     CurrentDateTime,
     Timer { action: TimerAction },
+    OsNotification { title: String, message: String },
     MathCalculation { expression: String },
     Calendar { action: CalendarAction },
     Asmonux { action: AsmonuxAction },
@@ -47,6 +49,11 @@ pub fn classify_intent(input: &str) -> FastIntent {
     // 0b1. Current date/time ("que horas são?", "que dia é hoje?", "hora atual")
     if is_datetime_query(&lower) {
         return FastIntent::CurrentDateTime;
+    }
+
+    // 0b1a. Explicit OS desktop notification ("enviar aviso para o sistema: ...", "notificar o sistema: ...")
+    if let Some((title, message)) = parse_os_notification_command(trimmed, &lower) {
+        return FastIntent::OsNotification { title, message };
     }
 
     // 0b1b. Countdown timers and alarms ("alarme para 10 minutos", "me avise em 5 min", "cancelar alarme")
@@ -253,7 +260,8 @@ const CLOSE_VERBS: &[&str] = &[
 const OPEN_FILLERS: &[&str] = &[
     "pra mim", "para mim", "o", "a", "os", "as", "de", "do", "da", "dos", "das", "the", "meu",
     "minha", "aplicativo", "app", "programa", "ferramenta", "software", "planilha", "arquivo",
-    "documento", "apresentação", "apresentacao",
+    "documento", "apresentação", "apresentacao", "site", "página", "pagina", "endereço",
+    "endereco", "url", "link",
 ];
 const OPEN_TRAILERS: &[&str] = &["por favor", "pra mim", "para mim", "agora"];
 
@@ -819,5 +827,16 @@ mod tests {
         // "fechamento" não é o verbo "fechar".
         assert_eq!(close("fechamento do mês"), None);
         assert_eq!(classify_intent("abra o Excel"), FastIntent::OpenTarget { target: "Excel".to_string() });
+        assert_eq!(
+            classify_intent("abra o site www.uol.com.br"),
+            FastIntent::OpenTarget { target: "www.uol.com.br".to_string() }
+        );
+        assert_eq!(
+            classify_intent("enviar aviso para o sistema: reunião em 5 minutos"),
+            FastIntent::OsNotification {
+                title: "Asmonux.Assis".to_string(),
+                message: "reunião em 5 minutos".to_string(),
+            }
+        );
     }
 }

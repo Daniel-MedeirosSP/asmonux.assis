@@ -10,6 +10,9 @@
 //! - Cancelamento seletivo por nome ("cancelar alarme do café") ou global ("cancelar todos os alarmes").
 //! - Respostas, notificações nativas e hora/data respeitam automaticamente o idioma do S.O. (`AppLocale`).
 
+use crate::connectors::notifications::close_os_notification;
+#[cfg(not(test))]
+use crate::connectors::notifications::{send_os_notification, OsNotificationRequest};
 use crate::i18n::AppLocale;
 use chrono::{Datelike, Duration as ChronoDuration, Local, NaiveTime, Weekday};
 use once_cell::sync::Lazy;
@@ -18,7 +21,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Child;
+#[cfg(not(test))]
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::task::AbortHandle;
@@ -64,6 +70,9 @@ pub struct TimerManager {
     inner: Arc<Mutex<HashMap<String, RunningTimer>>>,
     ringing: Arc<Mutex<Vec<TimerFiredEvent>>>,
     storage_path: Option<PathBuf>,
+    sound_gen: Arc<AtomicU64>,
+    active_sound_child: Arc<Mutex<Option<Child>>>,
+    active_notif_ids: Arc<Mutex<Vec<u32>>>,
 }
 
 impl TimerManager {
@@ -73,6 +82,9 @@ impl TimerManager {
             inner: Arc::new(Mutex::new(HashMap::new())),
             ringing: Arc::new(Mutex::new(Vec::new())),
             storage_path: Some(storage_path),
+            sound_gen: Arc::new(AtomicU64::new(0)),
+            active_sound_child: Arc::new(Mutex::new(None)),
+            active_notif_ids: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
@@ -84,22 +96,43 @@ impl TimerManager {
         !self.ringing.lock().unwrap().is_empty()
     }
 
+    fn stop_ringing_sound(&self) {
+        self.sound_gen.fetch_add(1, Ordering::SeqCst);
+        if let Ok(mut guard) = self.active_sound_child.lock() {
+            if let Some(mut child) = guard.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+        if let Ok(mut ids) = self.active_notif_ids.lock() {
+            for nid in ids.drain(..) {
+                close_os_notification(nid);
+            }
+        }
+    }
+
     pub fn dismiss_ringing(&self, id: Option<&str>) -> Vec<TimerFiredEvent> {
-        let mut guard = self.ringing.lock().unwrap();
-        let dismissed = if let Some(target_id) = id {
-            let mut out = Vec::new();
-            guard.retain(|ev| {
-                if ev.id == target_id {
-                    out.push(ev.clone());
-                    false
-                } else {
-                    true
-                }
-            });
-            out
-        } else {
-            std::mem::take(&mut *guard)
+        let (dismissed, still_ringing) = {
+            let mut guard = self.ringing.lock().unwrap();
+            let dismissed = if let Some(target_id) = id {
+                let mut out = Vec::new();
+                guard.retain(|ev| {
+                    if ev.id == target_id {
+                        out.push(ev.clone());
+                        false
+                    } else {
+                        true
+                    }
+                });
+                out
+            } else {
+                std::mem::take(&mut *guard)
+            };
+            (dismissed, !guard.is_empty())
         };
+        if !still_ringing {
+            self.stop_ringing_sound();
+        }
         dismissed
     }
 
@@ -145,8 +178,13 @@ impl TimerManager {
         let mut restored = Vec::new();
         for item in saved {
             let rem_ms = item.fires_at_epoch_ms - now_ms;
-            if rem_ms > 1000 {
-                let rem_secs = (rem_ms / 1000) as u64;
+            // Restaura alarmes futuros ou recém-vencidos (até 5 min durante reinício do app).
+            if rem_ms > -300_000 {
+                let rem_secs = if rem_ms > 0 {
+                    ((rem_ms + 999) / 1000) as u64
+                } else {
+                    1
+                };
                 let cb = on_fire_factory();
                 let snap = self.schedule_internal(
                     Some(item.id),
@@ -208,6 +246,9 @@ impl TimerManager {
         let map_ref = self.inner.clone();
         let ringing_ref = self.ringing.clone();
         let storage_ref = self.storage_path.clone();
+        let sound_gen_ref = self.sound_gen.clone();
+        let sound_child_ref = self.active_sound_child.clone();
+        let notif_ids_ref = self.active_notif_ids.clone();
         let id_clone = id.clone();
         let label_clone = clean_label.clone();
         let handle = tokio::spawn(async move {
@@ -242,10 +283,41 @@ impl TimerManager {
                 r_guard.push(event.clone());
             }
             let notify_title = format!("Asmonux.Assis — {}", label_clone);
+            let my_gen = sound_gen_ref.fetch_add(1, Ordering::SeqCst) + 1;
+            let loop_gen = sound_gen_ref.clone();
+            let loop_ringing = ringing_ref.clone();
+            let loop_child = sound_child_ref.clone();
+            let loop_notifs = notif_ids_ref.clone();
+            #[cfg(not(test))]
             std::thread::spawn(move || {
-                send_os_alarm_notification(&notify_title, &message);
-                play_os_alarm_sound();
+                let req = OsNotificationRequest::alarm(&notify_title, &message);
+                if let Ok(Some(nid)) = send_os_notification(&req) {
+                    if let Ok(mut guard) = loop_notifs.lock() {
+                        guard.push(nid);
+                    }
+                }
+                // Loop nativo de áudio estilo Alexa (até ~3 min) — independe de autoplay do WebView
+                // e é interrompido imediatamente quando o usuário clica em Parar ou Soneca.
+                for _ in 0..65 {
+                    if loop_gen.load(Ordering::SeqCst) != my_gen
+                        || loop_ringing.lock().map(|g| g.is_empty()).unwrap_or(true)
+                    {
+                        break;
+                    }
+                    play_os_alarm_sound_blocking(&loop_child);
+                    // Espera em fatias curtas para responder rápido ao botão Parar.
+                    for _ in 0..16 {
+                        if loop_gen.load(Ordering::SeqCst) != my_gen
+                            || loop_ringing.lock().map(|g| g.is_empty()).unwrap_or(true)
+                        {
+                            return;
+                        }
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                }
             });
+            #[cfg(test)]
+            let _ = (&notify_title, my_gen, loop_gen, loop_ringing, loop_child, loop_notifs);
             on_fire(event, remaining);
         });
 
@@ -892,52 +964,59 @@ fn extract_timer_label(raw: &str) -> String {
     }
 }
 
-fn send_os_alarm_notification(title: &str, body: &str) {
-    #[cfg(target_os = "linux")]
+#[cfg(not(test))]
+fn run_sound_cmd(
+    active_child: &Arc<Mutex<Option<Child>>>,
+    program: &str,
+    args: &[&str],
+) -> bool {
+    let Ok(child) = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
     {
-        let _ = Command::new("notify-send")
-            .args(["-u", "critical", "-a", "Asmonux.Assis", title, body])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
+        if let Ok(mut guard) = active_child.lock() {
+            if let Some(mut prev) = guard.replace(child) {
+                let _ = prev.kill();
+                let _ = prev.wait();
+            }
+        }
     }
-    #[cfg(target_os = "macos")]
-    {
-        let script = format!(
-            "display notification \"{}\" with title \"{}\" sound name \"Glass\"",
-            body.replace('"', "'"),
-            title.replace('"', "'")
-        );
-        let _ = Command::new("osascript")
-            .args(["-e", &script])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
-    }
-    #[cfg(target_os = "windows")]
-    {
-        let t = title.replace('\'', "''");
-        let b = body.replace('\'', "''");
-        let ps = format!(
-            "Add-Type -AssemblyName System.Windows.Forms; \
-             $n = New-Object System.Windows.Forms.NotifyIcon; \
-             $n.Icon = [System.Drawing.SystemIcons]::Information; \
-             $n.Visible = $true; \
-             $n.ShowBalloonTip(8000, '{t}', '{b}', [System.Windows.Forms.ToolTipIcon]::Info); \
-             Start-Sleep -Seconds 9; $n.Dispose()"
-        );
-        let _ = Command::new("powershell")
-            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
+    // Aguarda término sem segurar o mutex durante toda a reprodução para permitir kill imediato.
+    loop {
+        let done = {
+            let Ok(mut guard) = active_child.lock() else {
+                return true;
+            };
+            match guard.as_mut() {
+                None => return true,
+                Some(c) => match c.try_wait() {
+                    Ok(Some(status)) => {
+                        guard.take();
+                        Some(status.success())
+                    }
+                    Ok(None) => None,
+                    Err(_) => {
+                        guard.take();
+                        Some(false)
+                    }
+                },
+            }
+        };
+        if let Some(ok) = done {
+            return ok;
+        }
+        std::thread::sleep(Duration::from_millis(60));
     }
 }
 
-fn play_os_alarm_sound() {
+#[cfg(not(test))]
+fn play_os_alarm_sound_blocking(active_child: &Arc<Mutex<Option<Child>>>) {
     #[cfg(target_os = "linux")]
     {
         for sound in [
@@ -946,58 +1025,36 @@ fn play_os_alarm_sound() {
             "/usr/share/sounds/freedesktop/stereo/bell.oga",
         ] {
             if Path::new(sound).exists() {
-                if Command::new("paplay")
-                    .arg(sound)
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .spawn()
-                    .is_ok()
-                {
+                // PipeWire nativo (/usr/bin/pw-play) primeiro — funciona mesmo via .desktop sem Homebrew no PATH.
+                if run_sound_cmd(active_child, "pw-play", &[sound]) {
                     return;
                 }
-                if Command::new("pw-play")
-                    .arg(sound)
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .spawn()
-                    .is_ok()
-                {
+                if run_sound_cmd(active_child, "paplay", &[sound]) {
                     return;
                 }
             }
         }
-        let _ = Command::new("canberra-gtk-play")
-            .args(["-i", "alarm-clock-elapsed"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
+        let _ = run_sound_cmd(active_child, "canberra-gtk-play", &["-i", "alarm-clock-elapsed"]);
     }
     #[cfg(target_os = "windows")]
     {
-        let _ = Command::new("powershell")
-            .args([
+        let _ = run_sound_cmd(
+            active_child,
+            "powershell",
+            &[
                 "-NoProfile",
                 "-WindowStyle",
                 "Hidden",
                 "-Command",
-                "[console]::beep(880,220); Start-Sleep -Milliseconds 120; [console]::beep(1175,260); Start-Sleep -Milliseconds 120; [console]::beep(1320,380)",
-            ])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
+                "[console]::beep(523,140); [console]::beep(659,140); [console]::beep(784,140); [console]::beep(1046,260)",
+            ],
+        );
     }
     #[cfg(target_os = "macos")]
     {
-        let _ = Command::new("afplay")
-            .arg("/System/Library/Sounds/Glass.aiff")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
+        if !run_sound_cmd(active_child, "afplay", &["/System/Library/Sounds/Glass.aiff"]) {
+            let _ = run_sound_cmd(active_child, "afplay", &["/System/Library/Sounds/Ping.aiff"]);
+        }
     }
 }
 
@@ -1139,5 +1196,24 @@ mod tests {
         assert!(dir.path().join("timers/alarms.json").exists());
         mgr.cancel_all();
         assert!(mgr.list_active().is_empty());
+    }
+
+    #[tokio::test]
+    async fn fires_alarm_into_ringing_queue_and_dismisses_cleanly() {
+        let dir = tempdir().unwrap();
+        let mgr = TimerManager::with_data_dir(dir.path());
+        let fired = Arc::new(Mutex::new(false));
+        let fired_cb = fired.clone();
+        mgr.schedule(1, "Café".to_string(), AppLocale::Pt, move |ev, _| {
+            assert_eq!(ev.label, "Café");
+            *fired_cb.lock().unwrap() = true;
+        });
+        tokio::time::sleep(Duration::from_millis(1300)).await;
+        assert!(*fired.lock().unwrap());
+        assert!(mgr.has_ringing());
+        assert_eq!(mgr.list_ringing().len(), 1);
+        let dismissed = mgr.dismiss_ringing(None);
+        assert_eq!(dismissed.len(), 1);
+        assert!(!mgr.has_ringing());
     }
 }
