@@ -1,6 +1,8 @@
+use crate::connectors::apps::extract_website_open_request;
 use crate::connectors::asmonux::AsmonuxAction;
 use crate::connectors::calendar::CalendarAction;
 use crate::connectors::notifications::parse_os_notification_command;
+use crate::connectors::office::{parse_create_document_command, CreateDocumentSpec};
 use crate::connectors::timers::{classify_timer_action, TimerAction};
 use crate::math_eval::try_evaluate_math_batch;
 use serde::{Deserialize, Serialize};
@@ -12,6 +14,8 @@ pub enum FastIntent {
     CurrentDateTime,
     Timer { action: TimerAction },
     OsNotification { title: String, message: String },
+    CreateDocument { spec: CreateDocumentSpec },
+    OpenWebsite { url: String },
     MathCalculation { expression: String },
     Calendar { action: CalendarAction },
     Asmonux { action: AsmonuxAction },
@@ -59,6 +63,16 @@ pub fn classify_intent(input: &str) -> FastIntent {
     // 0b1b. Countdown timers and alarms ("alarme para 10 minutos", "me avise em 5 min", "cancelar alarme")
     if let Some(action) = classify_timer_action(trimmed, &lower) {
         return FastIntent::Timer { action };
+    }
+
+    // 0b1c. Create real documents (.docx, .xlsx, .pptx, .md, .txt)
+    if let Some(spec) = parse_create_document_command(trimmed, &lower) {
+        return FastIntent::CreateDocument { spec };
+    }
+
+    // 0b1d. Direct website / URL opening ("www.uol.com.br", "uol.com.br", "abra o site github.com", "ir para youtube.com")
+    if let Some(url) = extract_website_open_request(trimmed) {
+        return FastIntent::OpenWebsite { url };
     }
 
     // 0b2. Calendar actions (open calendar, add appointment, list appointments)
@@ -829,8 +843,20 @@ mod tests {
         assert_eq!(classify_intent("abra o Excel"), FastIntent::OpenTarget { target: "Excel".to_string() });
         assert_eq!(
             classify_intent("abra o site www.uol.com.br"),
-            FastIntent::OpenTarget { target: "www.uol.com.br".to_string() }
+            FastIntent::OpenWebsite { url: "https://www.uol.com.br".to_string() }
         );
+        assert_eq!(
+            classify_intent("www.uol.com.br"),
+            FastIntent::OpenWebsite { url: "https://www.uol.com.br".to_string() }
+        );
+        assert_eq!(
+            classify_intent("ir para github.com"),
+            FastIntent::OpenWebsite { url: "https://github.com".to_string() }
+        );
+        assert!(matches!(
+            classify_intent("criar um documento chamado plano mensal"),
+            FastIntent::CreateDocument { .. }
+        ));
         assert_eq!(
             classify_intent("enviar aviso para o sistema: reunião em 5 minutos"),
             FastIntent::OsNotification {

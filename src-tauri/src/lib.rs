@@ -32,7 +32,10 @@ use connectors::calendar::{
     CalendarEvent,
 };
 use connectors::notifications::{send_os_notification, OsNotificationRequest};
-use connectors::office::{read_office_document, write_minimal_docx, write_xlsx_rows, OfficeReadResult};
+use connectors::office::{
+    create_document_file, read_office_document, write_minimal_docx, write_xlsx_rows,
+    CreatedDocumentInfo, CreateDocumentSpec, DocumentFormat, OfficeReadResult,
+};
 use connectors::terminal::{execute_terminal_command, TerminalExecutionResult};
 use connectors::timers::{
     classify_ringing_control, default_alarm_label, format_current_datetime,
@@ -55,7 +58,7 @@ use mermaid::{
     generator::extract_mermaid_block, validate_mermaid_syntax, ExportFormat, MermaidOutput,
 };
 use router::{classify_intent, FastIntent};
-use safety::{build_safe_search_url, validate_search_query, SearchEngine};
+use safety::{build_safe_search_url, validate_search_query, validate_url, SearchEngine};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -633,6 +636,148 @@ async fn send_message(
                 }
                 Err(err) => {
                     reply_text = err;
+                }
+            }
+        }
+        FastIntent::OpenWebsite { url } => {
+            intent_label = "open_website".to_string();
+            let locale = state.system_locale.locale;
+            let is_local_dev = url.starts_with("http://localhost:")
+                || url.starts_with("https://localhost:")
+                || url.starts_with("http://127.0.0.1:");
+            let policy_check = if is_local_dev {
+                Ok(())
+            } else {
+                validate_url(&url).map(|_| ())
+            };
+            if let Err(policy_err) = policy_check {
+                mood_ctx.policy_blocked = true;
+                state.logger.log_error(ErrorLogEntry {
+                    timestamp: Utc::now(),
+                    failed_action: format!("open_website: {}", url),
+                    module: "safety::web_guard".to_string(),
+                    error_code: "POLICY_B_BLOCKED".to_string(),
+                    details: policy_err.to_string(),
+                });
+                reply_text = policy_err.to_string();
+            } else {
+                let u = url.clone();
+                let open_res = tauri::async_runtime::spawn_blocking(move || open_target(&u))
+                    .await
+                    .map_err(|e| e.to_string())?;
+                match open_res {
+                    Ok(_) => {
+                        files.opened.push(url.clone());
+                        reply_text = match locale {
+                            AppLocale::Pt => format!("🌐 Abrindo {} no navegador.", url),
+                            AppLocale::En => format!("🌐 Opening {} in your browser.", url),
+                            AppLocale::Es => format!("🌐 Abriendo {} en el navegador.", url),
+                        };
+                        state.consecutive_errors.store(0, Ordering::Relaxed);
+                    }
+                    Err(err) => {
+                        reply_text = err;
+                    }
+                }
+            }
+        }
+        FastIntent::CreateDocument { spec } => {
+            intent_label = "create_document".to_string();
+            let locale = state.system_locale.locale;
+            let mut generated_text: Option<String> = None;
+            if spec.generate_with_ai {
+                let llm_st = state.llm.status().await;
+                if llm_st.power_mode != LlmPowerMode::Off && llm_st.model_exists {
+                    let topic = spec.topic.as_deref().unwrap_or(&spec.title);
+                    let sys = format!(
+                        "Você é um assistente redator objetivo. {} Gere apenas o conteúdo limpo do documento (sem markdown ``` nem preâmbulos), organizado em seções curtas com títulos iniciando por '## ' e parágrafos ou tópicos claros.",
+                        locale.llm_instruction()
+                    );
+                    let prompt = match spec.format {
+                        DocumentFormat::Pptx => format!(
+                            "Escreva um roteiro curto de 3 a 4 slides sobre: {}. Coloque cada tópico em uma linha clara.",
+                            topic
+                        ),
+                        DocumentFormat::Xlsx => format!(
+                            "Crie de 5 a 8 linhas de tabela separadas por ponto e vírgula (Item; Descrição; Valor) sobre: {}.",
+                            topic
+                        ),
+                        _ => format!(
+                            "Redija um documento claro, prático e bem estruturado sobre: {}.",
+                            topic
+                        ),
+                    };
+                    if let Ok(text) = state.llm.chat(&sys, &prompt, 320).await {
+                        let cleaned = text.trim().to_string();
+                        if !cleaned.is_empty() {
+                            generated_text = Some(cleaned);
+                        }
+                    }
+                }
+            }
+            let data_dir = state.config.read().await.data_dir.clone();
+            let spec_clone = spec.clone();
+            let gen_clone = generated_text.clone();
+            let created = tauri::async_runtime::spawn_blocking(move || {
+                create_document_file(&spec_clone, gen_clone.as_deref(), locale, &data_dir)
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+            match created {
+                Ok(info) => {
+                    files.modified.push(info.file_path.clone());
+                    files.opened.push(info.file_path.clone());
+                    let open_path = info.file_path.clone();
+                    let opened_ok = tauri::async_runtime::spawn_blocking(move || open_target(&open_path))
+                        .await
+                        .ok()
+                        .and_then(|r| r.ok())
+                        .is_some();
+                    let fmt_label = info.format.label(locale);
+                    reply_text = match (locale, opened_ok) {
+                        (AppLocale::Pt, true) => format!(
+                            "📄 {} '{}' criado e aberto!\nSalvo em: {}",
+                            fmt_label, info.file_name, info.file_path
+                        ),
+                        (AppLocale::Pt, false) => format!(
+                            "📄 {} '{}' criado!\nSalvo em: {}",
+                            fmt_label, info.file_name, info.file_path
+                        ),
+                        (AppLocale::En, true) => format!(
+                            "📄 {} '{}' created and opened!\nSaved at: {}",
+                            fmt_label, info.file_name, info.file_path
+                        ),
+                        (AppLocale::En, false) => format!(
+                            "📄 {} '{}' created!\nSaved at: {}",
+                            fmt_label, info.file_name, info.file_path
+                        ),
+                        (AppLocale::Es, true) => format!(
+                            "📄 {} '{}' creado y abierto!\nGuardado en: {}",
+                            fmt_label, info.file_name, info.file_path
+                        ),
+                        (AppLocale::Es, false) => format!(
+                            "📄 {} '{}' creado!\nGuardado en: {}",
+                            fmt_label, info.file_name, info.file_path
+                        ),
+                    };
+                    let notif_msg = format!("{} ({})", info.file_name, fmt_label);
+                    std::thread::spawn(move || {
+                        let _ = send_os_notification(&OsNotificationRequest::info(
+                            "Asmonux.Assis",
+                            notif_msg,
+                        ));
+                    });
+                    state.consecutive_errors.store(0, Ordering::Relaxed);
+                }
+                Err(err) => {
+                    state.logger.log_error(ErrorLogEntry {
+                        timestamp: Utc::now(),
+                        failed_action: format!("create_document: {}", spec.title),
+                        module: "connectors::office".to_string(),
+                        error_code: "DOC_CREATE_FAILED".to_string(),
+                        details: err.clone(),
+                    });
+                    reply_text = format!("Não consegui criar o documento: {}", err);
                 }
             }
         }
@@ -1612,6 +1757,46 @@ fn cancel_all_timers(
 }
 
 #[tauri::command]
+async fn create_document(
+    state: State<'_, AppState>,
+    title: String,
+    format: Option<String>,
+    body: Option<String>,
+    open_after: Option<bool>,
+) -> Result<CreatedDocumentInfo, String> {
+    let locale = state.system_locale.locale;
+    let doc_fmt = match format.as_deref().unwrap_or("docx").to_lowercase().as_str() {
+        "xlsx" | "excel" | "planilha" => DocumentFormat::Xlsx,
+        "pptx" | "powerpoint" | "impress" | "slides" => DocumentFormat::Pptx,
+        "md" | "markdown" => DocumentFormat::Markdown,
+        "txt" | "text" => DocumentFormat::Txt,
+        _ => DocumentFormat::Docx,
+    };
+    let spec = CreateDocumentSpec {
+        format: doc_fmt,
+        title: if title.trim().is_empty() {
+            "Documento".to_string()
+        } else {
+            title.trim().to_string()
+        },
+        explicit_body: body.filter(|b| !b.trim().is_empty()),
+        topic: None,
+        generate_with_ai: false,
+    };
+    let data_dir = state.config.read().await.data_dir.clone();
+    let info = tauri::async_runtime::spawn_blocking(move || {
+        create_document_file(&spec, None, locale, &data_dir)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    if open_after.unwrap_or(true) {
+        let p = info.file_path.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || open_target(&p)).await;
+    }
+    Ok(info)
+}
+
+#[tauri::command]
 fn notify_os(title: String, body: String, critical: Option<bool>) -> Result<(), String> {
     let req = if critical.unwrap_or(false) {
         OsNotificationRequest::alarm(title, body)
@@ -1942,6 +2127,7 @@ pub fn run() {
             list_ringing_alarms,
             dismiss_ringing_alarm,
             snooze_ringing_alarm,
+            create_document,
             notify_os,
             log_quick_action,
             get_model_install_status,

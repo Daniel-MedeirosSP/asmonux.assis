@@ -174,33 +174,85 @@ pub fn open_target(target: &str) -> Result<String, String> {
     }
 }
 
-/// Reconhece URLs com ou sem protocolo (`https://...`, `www.uol.com.br`, `github.com/user`).
-fn normalize_web_url(raw: &str) -> Option<String> {
-    let s = raw.trim().trim_matches(|c| matches!(c, '"' | '\'' | '<' | '>'));
+/// Reconhece URLs com ou sem protocolo (`https://...`, `www.uol.com.br`, `github.com/user`, `localhost:3000`).
+pub fn normalize_web_url(raw: &str) -> Option<String> {
+    let s = raw
+        .trim()
+        .trim_matches(|c| matches!(c, '"' | '\'' | '<' | '>' | ',' | ';' | '!' | '?'))
+        .trim_end_matches('.');
     if s.is_empty() || s.contains(char::is_whitespace) {
         return None;
     }
-    if s.starts_with("http://") || s.starts_with("https://") {
+    let lower = s.to_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
         return Some(s.to_string());
     }
-    let lower = s.to_lowercase();
+    if lower.starts_with("localhost:") || lower.starts_with("127.0.0.1:") {
+        return Some(format!("http://{}", s));
+    }
     if lower.starts_with("www.") && lower.len() > 5 && lower[4..].contains('.') {
         return Some(format!("https://{}", s));
     }
-    let host = lower.split('/').next().unwrap_or("");
+    let host_and_port = lower.split('/').next().unwrap_or("");
+    let host = host_and_port.split(':').next().unwrap_or("");
     const COMMON_TLDS: &[&str] = &[
-        ".com", ".com.br", ".org", ".net", ".gov", ".gov.br", ".edu", ".edu.br", ".io", ".dev",
-        ".app", ".ai", ".br", ".pt", ".es", ".co", ".me", ".tv", ".info", ".gg",
+        ".com", ".com.br", ".org", ".org.br", ".net", ".net.br", ".gov", ".gov.br", ".edu",
+        ".edu.br", ".io", ".dev", ".app", ".ai", ".br", ".pt", ".es", ".uk", ".de", ".fr",
+        ".co", ".me", ".tv", ".info", ".gg", ".xyz", ".tech", ".site", ".online", ".store",
+        ".news", ".cloud", ".edu.pt",
     ];
     if host.len() >= 4
         && !host.starts_with('.')
         && !host.ends_with('.')
+        && !host.contains("..")
         && host
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
         && COMMON_TLDS.iter().any(|tld| host.ends_with(tld))
     {
         return Some(format!("https://{}", s));
+    }
+    None
+}
+
+/// Extrai uma URL quando o usuário digita um site diretamente ("www.uol.com.br", "github.com")
+/// ou pede para abrir/acessar um site ("abra o site uol.com.br", "ir para youtube.com", "acessar g1.globo.com").
+pub fn extract_website_open_request(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    // 1. O usuário digitou diretamente o endereço do site ("www.uol.com.br", "uol.com.br", "https://...")
+    if let Some(url) = normalize_web_url(trimmed) {
+        return Some(url);
+    }
+
+    let lower = trimmed.to_lowercase();
+    // Não interceptar pedidos de pesquisa na web ou coleta Mermaid
+    if [
+        "pesquis", "buscar ", "busque ", "procure ", "search ", "mermaid", "diagrama", "coletar ",
+        "top 10",
+    ]
+    .iter()
+    .any(|k| lower.contains(k))
+    {
+        return None;
+    }
+
+    // 2. Frase natural com verbo de navegação + URL/domínio ("abra o site www.uol.com.br", "ir para github.com")
+    let nav_triggers = [
+        "abrir ", "abra ", "abre ", "acessar ", "acesse ", "entrar ", "entre ", "ir para ",
+        "ir pro ", "vai para ", "visitar ", "visite ", "carregar ", "carregue ", "navegar ",
+        "site ", "página ", "pagina ", "url ", "link ",
+        "open ", "visit ", "go to ", "goto ", "browse ", "website ",
+        "ir a ", "sitio ",
+    ];
+    if nav_triggers.iter().any(|t| lower.contains(t)) {
+        for token in trimmed.split_whitespace() {
+            if let Some(url) = normalize_web_url(token) {
+                return Some(url);
+            }
+        }
     }
     None
 }
