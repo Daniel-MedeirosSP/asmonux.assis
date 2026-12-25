@@ -158,6 +158,7 @@ export const GlbAvatarViewport: React.FC<GlbAvatarViewportProps> = ({
 
     let disposed = false;
     let rafId = 0;
+    let bgTimeoutId = 0;
 
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -338,23 +339,56 @@ export const GlbAvatarViewport: React.FC<GlbAvatarViewportProps> = ({
     const boundX = 0.42;
     let lastRenderMs = 0;
     let focused = typeof document === "undefined" ? true : document.hasFocus();
+
+    const scheduleNext = () => {
+      if (disposed || document.hidden) return;
+      if (focused) {
+        rafId = window.requestAnimationFrame(tick);
+      } else {
+        // Em segundo plano: evita acordar o compositor 60x/s — acorda apenas ~12x/s!
+        bgTimeoutId = window.setTimeout(() => {
+          if (!disposed && !document.hidden) {
+            rafId = window.requestAnimationFrame(tick);
+          }
+        }, 85);
+      }
+    };
+
+    const wakeLoop = () => {
+      if (disposed || document.hidden) return;
+      window.clearTimeout(bgTimeoutId);
+      window.cancelAnimationFrame(rafId);
+      lastRenderMs = 0;
+      rafId = window.requestAnimationFrame(tick);
+    };
+
     const onFocus = () => {
       focused = true;
+      wakeLoop();
     };
     const onBlur = () => {
       focused = false;
     };
+    const onVisibility = () => {
+      if (document.hidden) {
+        window.clearTimeout(bgTimeoutId);
+        window.cancelAnimationFrame(rafId);
+      } else {
+        wakeLoop();
+      }
+    };
     window.addEventListener("focus", onFocus);
     window.addEventListener("blur", onBlur);
+    document.addEventListener("visibilitychange", onVisibility);
 
     const tick = (now: number) => {
-      if (disposed) return;
-      rafId = window.requestAnimationFrame(tick);
-      if (document.hidden) return;
+      if (disposed || document.hidden) return;
 
-      // Controle adaptativo de FPS: 30 FPS quando focado, 12 FPS em segundo plano, 0 FPS oculto.
-      const minFrameMs = focused ? 33 : 83;
-      if (lastRenderMs > 0 && now - lastRenderMs < minFrameMs) return;
+      // Em foco: limita a 30 FPS para fluidez com metade do gasto de GPU/CPU.
+      if (focused && lastRenderMs > 0 && now - lastRenderMs < 33) {
+        rafId = window.requestAnimationFrame(tick);
+        return;
+      }
       const dt = lastRenderMs > 0 ? Math.min(0.1, (now - lastRenderMs) * 0.001) : 0.033;
       lastRenderMs = now;
       const t = now * 0.001;
@@ -434,14 +468,17 @@ export const GlbAvatarViewport: React.FC<GlbAvatarViewportProps> = ({
       camera.lookAt(posX * 0.2, baseLookY, 0);
 
       renderer.render(scene, camera);
+      scheduleNext();
     };
 
-    rafId = window.requestAnimationFrame(tick);
+    scheduleNext();
 
     return () => {
       disposed = true;
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("blur", onBlur);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.clearTimeout(bgTimeoutId);
       window.cancelAnimationFrame(rafId);
       if (mixer) mixer.stopAllAction();
       disposeSceneObject(model);
