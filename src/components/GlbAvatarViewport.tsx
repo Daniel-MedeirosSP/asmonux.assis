@@ -116,6 +116,7 @@ export const GlbAvatarViewport: React.FC<GlbAvatarViewportProps> = ({
   interactive = false,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const roleRef = useRef<ClipRole>(resolveDesiredRole(mood, activity));
   const userOrbitRef = useRef(0);
   const dragRef = useRef<{ active: boolean; startX: number; startOrbit: number }>({
@@ -126,6 +127,14 @@ export const GlbAvatarViewport: React.FC<GlbAvatarViewportProps> = ({
   const [fallback, setFallback] = useState(false);
 
   roleRef.current = resolveDesiredRole(mood, activity);
+
+  // Redimensionamento leve sem destruir contexto WebGL nem recarregar o .glb!
+  useEffect(() => {
+    const r = rendererRef.current;
+    if (r) {
+      r.setSize(size, size, false);
+    }
+  }, [size]);
 
   useEffect(() => {
     setFallback(false);
@@ -139,12 +148,13 @@ export const GlbAvatarViewport: React.FC<GlbAvatarViewportProps> = ({
         canvas,
         antialias: true,
         alpha: true,
-        powerPreference: "high-performance",
+        powerPreference: "low-power",
       });
     } catch {
       setFallback(true);
       return;
     }
+    rendererRef.current = renderer;
 
     let disposed = false;
     let rafId = 0;
@@ -152,7 +162,7 @@ export const GlbAvatarViewport: React.FC<GlbAvatarViewportProps> = ({
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.18;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(size, size, false);
 
     const baseCamY = avatar.cameraY ?? 0.98;
@@ -325,15 +335,28 @@ export const GlbAvatarViewport: React.FC<GlbAvatarViewportProps> = ({
       }
     );
 
-    const clock = new THREE.Clock();
     const boundX = 0.42;
+    let lastRenderMs = 0;
+    let focused = typeof document === "undefined" ? true : document.hasFocus();
+    const onFocus = () => {
+      focused = true;
+    };
+    const onBlur = () => {
+      focused = false;
+    };
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("blur", onBlur);
 
     const tick = (now: number) => {
       if (disposed) return;
       rafId = window.requestAnimationFrame(tick);
       if (document.hidden) return;
 
-      const dt = Math.min(0.05, clock.getDelta());
+      // Controle adaptativo de FPS: 30 FPS quando focado, 12 FPS em segundo plano, 0 FPS oculto.
+      const minFrameMs = focused ? 33 : 83;
+      if (lastRenderMs > 0 && now - lastRenderMs < minFrameMs) return;
+      const dt = lastRenderMs > 0 ? Math.min(0.1, (now - lastRenderMs) * 0.001) : 0.033;
+      lastRenderMs = now;
       const t = now * 0.001;
       const role = roleRef.current;
 
@@ -417,14 +440,17 @@ export const GlbAvatarViewport: React.FC<GlbAvatarViewportProps> = ({
 
     return () => {
       disposed = true;
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("blur", onBlur);
       window.cancelAnimationFrame(rafId);
       if (mixer) mixer.stopAllAction();
       disposeSceneObject(model);
       envRT.dispose();
       pmrem.dispose();
+      rendererRef.current = null;
       renderer.dispose();
     };
-  }, [avatar.modelUrl, avatar.primaryColor, avatar.cameraY, avatar.cameraZ, avatar.lookAtY, size]);
+  }, [avatar.modelUrl, avatar.primaryColor, avatar.cameraY, avatar.cameraZ, avatar.lookAtY]);
 
   if (fallback) {
     if (avatar.thumbUrl) {

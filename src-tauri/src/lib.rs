@@ -84,6 +84,7 @@ pub struct AppState {
     pub timers: TimerManager,
     pub raising_flag: Arc<AtomicBool>,
     pub system_locale: SystemLocaleInfo,
+    pub telemetry_cache: Arc<tokio::sync::Mutex<Option<(Instant, TelemetrySnapshot)>>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -280,11 +281,21 @@ async fn set_llm_power_mode(
 }
 
 #[tauri::command]
-async fn get_telemetry() -> Result<TelemetrySnapshot, String> {
+async fn get_telemetry(state: State<'_, AppState>) -> Result<TelemetrySnapshot, String> {
+    {
+        let guard = state.telemetry_cache.lock().await;
+        if let Some((at, snap)) = guard.as_ref() {
+            if at.elapsed() < Duration::from_secs(2) {
+                return Ok(snap.clone());
+            }
+        }
+    }
     // collect_telemetry espera o intervalo mínimo de CPU: roda fora das threads do runtime async.
-    tauri::async_runtime::spawn_blocking(collect_telemetry)
+    let snap = tauri::async_runtime::spawn_blocking(collect_telemetry)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    *state.telemetry_cache.lock().await = Some((Instant::now(), snap.clone()));
+    Ok(snap)
 }
 
 #[tauri::command]
@@ -299,18 +310,21 @@ async fn send_message(
         return Err("Mensagem vazia.".to_string());
     }
 
-    let telemetry = tauri::async_runtime::spawn_blocking(collect_telemetry)
-        .await
-        .map_err(|e| e.to_string())?;
+    let mut intent = classify_intent(&trimmed);
     let errs = state.consecutive_errors.load(Ordering::Relaxed);
+    let cached_vitals = state
+        .telemetry_cache
+        .try_lock()
+        .ok()
+        .and_then(|g| g.as_ref().map(|(_, s)| (s.cpu_usage_percent, s.ram_usage_percent)))
+        .unwrap_or((0.0, 0.0));
     let mut mood_ctx = MoodContext {
         consecutive_errors: errs,
-        cpu_usage_percent: telemetry.cpu_usage_percent,
-        ram_usage_percent: telemetry.ram_usage_percent,
+        cpu_usage_percent: cached_vitals.0,
+        ram_usage_percent: cached_vitals.1,
         policy_blocked: false,
     };
 
-    let mut intent = classify_intent(&trimmed);
     let mut llm_routed = false;
     let mut llm_forced_confirmation = false;
     let mut files = FileActivity::default();
@@ -325,6 +339,12 @@ async fn send_message(
     match intent {
         FastIntent::SystemTelemetry => {
             intent_label = "system_telemetry".to_string();
+            let telemetry = tauri::async_runtime::spawn_blocking(collect_telemetry)
+                .await
+                .map_err(|e| e.to_string())?;
+            mood_ctx.cpu_usage_percent = telemetry.cpu_usage_percent;
+            mood_ctx.ram_usage_percent = telemetry.ram_usage_percent;
+            *state.telemetry_cache.lock().await = Some((Instant::now(), telemetry.clone()));
             let top = telemetry
                 .top_processes
                 .iter()
@@ -1637,6 +1657,7 @@ pub fn run() {
                 timers,
                 raising_flag: raising_flag.clone(),
                 system_locale,
+                telemetry_cache: Arc::new(tokio::sync::Mutex::new(None)),
             });
             if first_run_download {
                 tauri::async_runtime::spawn(run_model_install(app.handle().clone(), true));

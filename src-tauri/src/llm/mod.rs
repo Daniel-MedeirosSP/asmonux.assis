@@ -258,6 +258,11 @@ impl LlmLifecycleManager {
         };
 
         let boot_start = Instant::now();
+        let cpu_threads = (std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            / 2)
+            .clamp(2, 8);
         let mut cmd = Command::new(resolve_binary(&binary));
         cmd.arg("-m")
             .arg(&model_path)
@@ -265,15 +270,24 @@ impl LlmLifecycleManager {
             .arg("127.0.0.1")
             .arg("--port")
             .arg(port.to_string())
+            // Contexto enxuto (2048) + KV cache q8_0 + Flash Attention + threads físicas:
+            // metade da RAM de KV cache e até 40% mais rápido em CPU.
             .arg("-c")
-            .arg("4096")
-            // Um único slot (sem processamento paralelo) e lotes menores: buffers de computação enxutos.
+            .arg("2048")
+            .arg("-t")
+            .arg(cpu_threads.to_string())
             .arg("--parallel")
             .arg("1")
             .arg("-b")
             .arg("512")
             .arg("-ub")
             .arg("256")
+            .arg("-fa")
+            .arg("auto")
+            .arg("-ctk")
+            .arg("q8_0")
+            .arg("-ctv")
+            .arg("q8_0")
             .arg("--n-gpu-layers")
             .arg("99")
             // Modelos com "raciocínio" (Qwen3, Granite...) gastariam os 240 tokens pensando:

@@ -26,9 +26,12 @@ import { FloatingAvatar } from "./components/FloatingAvatar";
 import { LlmPowerSwitch } from "./components/LlmPowerSwitch";
 import { LogsDrawer } from "./components/LogsDrawer";
 import { installBadge, ModelSetupCard, useModelInstall } from "./components/ModelSetup";
-import { MermaidPanel } from "./components/MermaidPanel";
 import { QuickBox, type QuickAction } from "./components/QuickBox";
 import { SearchEngineModal } from "./components/SearchEngineModal";
+
+const MermaidPanel = React.lazy(() =>
+  import("./components/MermaidPanel").then((m) => ({ default: m.MermaidPanel }))
+);
 import { AVATAR_MOODS } from "./types";
 import type {
   ActiveTimerSnapshot,
@@ -884,12 +887,14 @@ export const App: React.FC = () => {
                 <div className="msg-bubble">
                   <p>{m.text}</p>
                   {m.mermaid && (
-                    <MermaidPanel
-                      output={m.mermaid}
-                      onExport={(fmt, svg) =>
-                        handleExportMermaid(m.mermaid!.mermaid_code, fmt, svg)
-                      }
-                    />
+                    <React.Suspense fallback={<span className="msg-meta">Carregando diagrama...</span>}>
+                      <MermaidPanel
+                        output={m.mermaid}
+                        onExport={(fmt, svg) =>
+                          handleExportMermaid(m.mermaid!.mermaid_code, fmt, svg)
+                        }
+                      />
+                    </React.Suspense>
                   )}
                   {m.latencyMs !== undefined && (
                     <span className="msg-meta">{m.latencyMs} ms</span>
