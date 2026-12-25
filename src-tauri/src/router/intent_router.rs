@@ -270,12 +270,20 @@ const CLOSE_VERBS: &[&str] = &[
     "fechar", "feche", "fecha", "encerrar", "encerre", "encerra", "finalizar", "finalize", "finaliza",
     "sair do", "sair da", "saia do", "saia da", "quit", "close",
 ];
-// Artigos, preposições e tipos que vêm antes do nome ("o app de", "a ferramenta", "a planilha").
+// Artigos, preposições e tipos que vêm antes do nome ("o app de", "a ferramenta", "uma planilha").
 const OPEN_FILLERS: &[&str] = &[
-    "pra mim", "para mim", "o", "a", "os", "as", "de", "do", "da", "dos", "das", "the", "meu",
-    "minha", "aplicativo", "app", "programa", "ferramenta", "software", "planilha", "arquivo",
-    "documento", "apresentação", "apresentacao", "site", "página", "pagina", "endereço",
-    "endereco", "url", "link",
+    "pra mim", "para mim", "o", "a", "os", "as", "um", "uma", "uns", "umas", "de", "do", "da",
+    "dos", "das", "the", "an", "un", "una", "meu", "minha", "aplicativo", "app", "programa",
+    "ferramenta", "software", "arquivo", "site", "página", "pagina", "endereço", "endereco",
+    "url", "link",
+];
+// Tipos de arquivo que só são removidos quando precedem um nome específico (ex.: "abrir planilha orcamento.xlsx"),
+// preservando pedidos genéricos como "abrir uma planilha nova" ou "abrir apresentação de slides".
+const CONDITIONAL_DOC_FILLERS: &[&str] = &[
+    "planilha", "documento", "apresentação", "apresentacao",
+];
+const GENERIC_DOC_QUALIFIERS: &[&str] = &[
+    "nova", "novo", "em branco", "de calculo", "de cálculo", "de slides", "de texto", "vazia", "vazio",
 ];
 const OPEN_TRAILERS: &[&str] = &["por favor", "pra mim", "para mim", "agora"];
 
@@ -287,8 +295,22 @@ fn verb_request(text: &str, verbs: &[&str]) -> Option<String> {
         s = rest;
     }
     s = strip_word(s, verbs)?;
-    while let Some(rest) = strip_word(s, OPEN_FILLERS) {
-        s = rest;
+    loop {
+        if let Some(rest) = strip_word(s, OPEN_FILLERS) {
+            s = rest;
+            continue;
+        }
+        if let Some(rest) = strip_word(s, CONDITIONAL_DOC_FILLERS) {
+            let rest_lower = rest.to_lowercase();
+            let is_generic = GENERIC_DOC_QUALIFIERS
+                .iter()
+                .any(|q| rest_lower == *q || rest_lower.starts_with(&format!("{} ", q)));
+            if !is_generic {
+                s = rest;
+                continue;
+            }
+        }
+        break;
     }
     loop {
         let before = s;
@@ -849,6 +871,9 @@ mod tests {
         // "fechamento" não é o verbo "fechar".
         assert_eq!(close("fechamento do mês"), None);
         assert_eq!(classify_intent("abra o Excel"), FastIntent::OpenTarget { target: "Excel".to_string() });
+        assert_eq!(classify_intent("abrir uma planilha"), FastIntent::OpenTarget { target: "planilha".to_string() });
+        assert_eq!(classify_intent("abra uma planilha em branco"), FastIntent::OpenTarget { target: "planilha em branco".to_string() });
+        assert_eq!(classify_intent("abra o pacote office"), FastIntent::OpenTarget { target: "pacote office".to_string() });
         assert_eq!(
             classify_intent("abra o site www.uol.com.br"),
             FastIntent::OpenWebsite {

@@ -8,7 +8,10 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Mutex;
 
-use super::app_catalog::{installed_apps, normalize, refresh_installed_apps, InstalledApp};
+use super::app_catalog::{
+    describe_installed_office_suite, installed_apps, normalize, refresh_installed_apps,
+    InstalledApp,
+};
 use super::asmonux::inspect_asmonux_ecosystem;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -464,8 +467,13 @@ pub fn build_dynamic_os_prompt_context() -> String {
     };
     let pkgs = profile.os.package_managers.join(", ");
     let top_apps: Vec<&str> = profile.apps.iter().take(24).map(|a| a.name.as_str()).collect();
+    let office_note = installed_apps()
+        .ok()
+        .and_then(|apps| describe_installed_office_suite(&apps))
+        .map(|s| format!(" Suíte Office instalada: {}.", s))
+        .unwrap_or_default();
     format!(
-        "Ambiente desta máquina: {} ({}, {}, {}, pacotes: {}, terminal: {}, {} apps chamáveis — ex.: {}).",
+        "Ambiente desta máquina: {} ({}, {}, {}, pacotes: {}, terminal: {}, {} apps chamáveis — ex.: {}).{}",
         profile.os.pretty_name,
         profile.os.arch,
         profile.os.desktop_env,
@@ -473,7 +481,8 @@ pub fn build_dynamic_os_prompt_context() -> String {
         pkgs,
         profile.os.preferred_terminal,
         profile.total_apps,
-        top_apps.join(", ")
+        top_apps.join(", "),
+        office_note
     )
 }
 

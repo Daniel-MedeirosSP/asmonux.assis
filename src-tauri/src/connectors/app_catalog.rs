@@ -79,6 +79,10 @@ pub fn open_bare_app_query(query: &str) -> Result<Option<String>, String> {
         return Ok(None);
     }
     let apps = installed_apps()?;
+    if let Some(office_app) = resolve_office_suite_app(trimmed, &apps) {
+        launch(office_app)?;
+        return Ok(Some(office_app.name.clone()));
+    }
     let Some((_, app)) = ranked(trimmed, &apps, BARE_MATCH_MIN).into_iter().next() else {
         return Ok(None);
     };
@@ -293,32 +297,80 @@ const SYNONYMS: &[(&str, &str)] = &[
     ("notas", "gnote"),
     ("terminal", "gnome terminal"),
     ("terminal", "ptyxis"),
-    // Office (Windows/macOS + LibreOffice Linux — PT/EN/ES)
+    // Office (Equivalência completa Pacote Microsoft Office <-> LibreOffice <-> OnlyOffice/WPS/iWork — PT/EN/ES)
+    ("office", "libreoffice"),
+    ("office", "microsoft office"),
+    ("office", "microsoft 365"),
+    ("office", "onlyoffice"),
+    ("office", "wps office"),
+    ("pacote office", "libreoffice"),
+    ("pacote office", "microsoft office"),
+    ("pacote office", "microsoft 365"),
+    ("pacote office", "onlyoffice"),
+    ("pacote office", "wps office"),
+    ("suite office", "libreoffice"),
+    ("suite office", "microsoft office"),
+    ("microsoft office", "libreoffice"),
+    ("microsoft office", "microsoft 365"),
+    ("libreoffice", "microsoft office"),
+    ("libreoffice", "microsoft 365"),
+    ("libre office", "libreoffice"),
+    ("libre office", "microsoft office"),
     ("excel", "microsoft excel"),
     ("excel", "libreoffice calc"),
+    ("excel", "numbers"),
+    ("excel", "onlyoffice"),
+    ("calc", "libreoffice calc"),
+    ("calc", "microsoft excel"),
+    ("calc", "numbers"),
     ("planilha", "libreoffice calc"),
     ("planilha", "microsoft excel"),
+    ("planilha", "numbers"),
+    ("planilha", "gnumeric"),
     ("planilhas", "libreoffice calc"),
     ("planilhas", "microsoft excel"),
+    ("planilhas", "numbers"),
+    ("planilha de calculo", "libreoffice calc"),
+    ("planilha de calculo", "microsoft excel"),
+    ("folha de calculo", "libreoffice calc"),
+    ("folha de calculo", "microsoft excel"),
     ("spreadsheet", "libreoffice calc"),
     ("spreadsheet", "microsoft excel"),
     ("spreadsheets", "libreoffice calc"),
     ("spreadsheets", "microsoft excel"),
     ("hoja de calculo", "libreoffice calc"),
+    ("hoja de calculo", "microsoft excel"),
+    ("numbers", "libreoffice calc"),
+    ("numbers", "microsoft excel"),
     ("word", "microsoft word"),
     ("word", "libreoffice writer"),
+    ("word", "pages"),
+    ("writer", "libreoffice writer"),
+    ("writer", "microsoft word"),
+    ("writer", "pages"),
     ("documento", "libreoffice writer"),
     ("documento", "microsoft word"),
+    ("documento", "pages"),
     ("documentos", "libreoffice writer"),
     ("documentos", "microsoft word"),
+    ("editor de documentos", "libreoffice writer"),
+    ("editor de documentos", "microsoft word"),
+    ("processador de texto", "libreoffice writer"),
+    ("processador de texto", "microsoft word"),
+    ("pages", "libreoffice writer"),
+    ("pages", "microsoft word"),
     ("powerpoint", "microsoft powerpoint"),
     ("powerpoint", "libreoffice impress"),
+    ("powerpoint", "keynote"),
+    ("power point", "microsoft powerpoint"),
+    ("power point", "libreoffice impress"),
     ("ppt", "microsoft powerpoint"),
     ("ppt", "libreoffice impress"),
     ("pptx", "microsoft powerpoint"),
     ("pptx", "libreoffice impress"),
     ("impress", "libreoffice impress"),
     ("impress", "microsoft powerpoint"),
+    ("impress", "keynote"),
     ("slide", "libreoffice impress"),
     ("slide", "microsoft powerpoint"),
     ("slides", "libreoffice impress"),
@@ -344,6 +396,21 @@ const SYNONYMS: &[(&str, &str)] = &[
     ("presentaciones", "microsoft powerpoint"),
     ("keynote", "libreoffice impress"),
     ("keynote", "microsoft powerpoint"),
+    ("visio", "libreoffice draw"),
+    ("visio", "microsoft visio"),
+    ("publisher", "libreoffice draw"),
+    ("publisher", "microsoft publisher"),
+    ("draw", "libreoffice draw"),
+    ("draw", "microsoft visio"),
+    ("desenho vetorial", "libreoffice draw"),
+    ("access", "microsoft access"),
+    ("access", "libreoffice base"),
+    ("base", "libreoffice base"),
+    ("base", "microsoft access"),
+    ("math", "libreoffice math"),
+    ("editor de formulas", "libreoffice math"),
+    ("outlook", "microsoft outlook"),
+    ("outlook", "thunderbird"),
     // Navegadores e comunicação
     ("navegador", "google chrome"),
     ("navegador", "firefox"),
@@ -405,7 +472,320 @@ const SYNONYMS: &[(&str, &str)] = &[
     ("guitarra", "tuxguitar"),
 ];
 
+/// Papéis equivalentes entre Pacote Microsoft Office, LibreOffice, OnlyOffice, WPS e Apple iWork.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OfficeRole {
+    Suite,
+    Spreadsheet,
+    Document,
+    Presentation,
+    Drawing,
+    Database,
+    Formula,
+}
+
+fn detect_office_role(norm_query: &str) -> Option<(OfficeRole, Option<&'static str>)> {
+    // 1. Papel de Planilha (Microsoft Excel <-> LibreOffice Calc <-> Numbers <-> OnlyOffice/WPS)
+    if matches!(
+        norm_query,
+        "planilha"
+            | "planilhas"
+            | "uma planilha"
+            | "planilha nova"
+            | "nova planilha"
+            | "planilha em branco"
+            | "planilha de calculo"
+            | "folha de calculo"
+            | "spreadsheet"
+            | "spreadsheets"
+            | "hoja de calculo"
+            | "hojas de calculo"
+            | "app de planilha"
+            | "app de planilhas"
+            | "programa de planilha"
+            | "programa de planilhas"
+            | "editor de planilhas"
+            | "xlsx"
+            | "xls"
+    ) {
+        return Some((OfficeRole::Spreadsheet, None));
+    }
+    if matches!(norm_query, "excel" | "microsoft excel" | "ms excel") {
+        return Some((OfficeRole::Spreadsheet, Some("excel")));
+    }
+    if matches!(norm_query, "calc" | "libreoffice calc" | "libre office calc") {
+        return Some((OfficeRole::Spreadsheet, Some("calc")));
+    }
+    if norm_query == "numbers" {
+        return Some((OfficeRole::Spreadsheet, Some("numbers")));
+    }
+
+    // 2. Papel de Documento / Processador de texto (Microsoft Word <-> LibreOffice Writer <-> Pages)
+    if matches!(
+        norm_query,
+        "documento"
+            | "documentos"
+            | "um documento"
+            | "documento novo"
+            | "novo documento"
+            | "documento em branco"
+            | "documento de texto"
+            | "editor de documentos"
+            | "processador de texto"
+            | "processador de textos"
+            | "word processor"
+            | "docx"
+            | "doc"
+    ) {
+        return Some((OfficeRole::Document, None));
+    }
+    if matches!(norm_query, "word" | "microsoft word" | "ms word") {
+        return Some((OfficeRole::Document, Some("word")));
+    }
+    if matches!(norm_query, "writer" | "libreoffice writer" | "libre office writer") {
+        return Some((OfficeRole::Document, Some("writer")));
+    }
+    if norm_query == "pages" {
+        return Some((OfficeRole::Document, Some("pages")));
+    }
+
+    // 3. Papel de Apresentação / Slides (Microsoft PowerPoint <-> LibreOffice Impress <-> Keynote)
+    if matches!(
+        norm_query,
+        "apresentacao"
+            | "apresentacoes"
+            | "uma apresentacao"
+            | "apresentacao nova"
+            | "nova apresentacao"
+            | "apresentacao de slides"
+            | "apresentacao em branco"
+            | "slide"
+            | "slides"
+            | "presentation"
+            | "presentations"
+            | "presentacion"
+            | "presentaciones"
+            | "app de apresentacao"
+            | "app de apresentacoes"
+            | "programa de apresentacao"
+            | "programa de apresentacoes"
+            | "pptx"
+            | "ppt"
+    ) {
+        return Some((OfficeRole::Presentation, None));
+    }
+    if matches!(norm_query, "powerpoint" | "power point" | "microsoft powerpoint" | "ms powerpoint") {
+        return Some((OfficeRole::Presentation, Some("powerpoint")));
+    }
+    if matches!(norm_query, "impress" | "libreoffice impress" | "libre office impress") {
+        return Some((OfficeRole::Presentation, Some("impress")));
+    }
+    if norm_query == "keynote" {
+        return Some((OfficeRole::Presentation, Some("keynote")));
+    }
+
+    // 4. Desenho / Diagramas (Visio / Publisher <-> LibreOffice Draw)
+    if matches!(norm_query, "visio" | "microsoft visio" | "publisher" | "microsoft publisher") {
+        return Some((OfficeRole::Drawing, Some("visio")));
+    }
+    if matches!(norm_query, "draw" | "libreoffice draw" | "desenho vetorial") {
+        return Some((OfficeRole::Drawing, Some("draw")));
+    }
+
+    // 5. Banco de Dados Office (Microsoft Access <-> LibreOffice Base)
+    if matches!(norm_query, "access" | "microsoft access") {
+        return Some((OfficeRole::Database, Some("access")));
+    }
+    if matches!(norm_query, "base" | "libreoffice base") {
+        return Some((OfficeRole::Database, Some("base")));
+    }
+
+    // 6. Editor de Fórmulas (LibreOffice Math)
+    if matches!(norm_query, "libreoffice math" | "editor de formulas") {
+        return Some((OfficeRole::Formula, Some("math")));
+    }
+
+    // 7. Suíte completa (Pacote Office <-> LibreOffice <-> Microsoft 365 <-> OnlyOffice/WPS)
+    if matches!(
+        norm_query,
+        "office"
+            | "pacote office"
+            | "suite office"
+            | "suite de escritorio"
+            | "pacote de escritorio"
+    ) {
+        return Some((OfficeRole::Suite, None));
+    }
+    if matches!(norm_query, "microsoft office" | "ms office" | "office 365" | "microsoft 365") {
+        return Some((OfficeRole::Suite, Some("microsoft")));
+    }
+    if matches!(norm_query, "libreoffice" | "libre office") {
+        return Some((OfficeRole::Suite, Some("libreoffice")));
+    }
+
+    None
+}
+
+fn app_matches_office_candidate(app: &InstalledApp, candidate: &str) -> bool {
+    let n = normalize(&app.name);
+    if n == candidate || n.contains(candidate) {
+        return true;
+    }
+    app.aliases.iter().any(|a| {
+        let an = normalize(a);
+        an == candidate || an.contains(candidate)
+    })
+}
+
+/// Resolve qualquer pedido Office (genérico como "planilha"/"documento"/"apresentação"/"pacote office"
+/// ou de marca cruzada como "excel" no Linux ou "calc" no Windows) para o aplicativo equivalente
+/// da suíte REALMENTE instalada nesta máquina!
+pub fn resolve_office_suite_app<'a>(
+    query: &str,
+    apps: &'a [InstalledApp],
+) -> Option<&'a InstalledApp> {
+    let norm = normalize(query);
+    let (role, preferred_brand) = detect_office_role(&norm)?;
+
+    let role_candidates: &[&str] = match role {
+        OfficeRole::Spreadsheet => &[
+            "libreoffice calc",
+            "microsoft excel",
+            "numbers",
+            "onlyoffice",
+            "wps spreadsheets",
+            "gnumeric",
+            "calc",
+            "excel",
+        ],
+        OfficeRole::Document => &[
+            "libreoffice writer",
+            "microsoft word",
+            "pages",
+            "onlyoffice",
+            "wps writer",
+            "abiword",
+            "writer",
+            "word",
+        ],
+        OfficeRole::Presentation => &[
+            "libreoffice impress",
+            "microsoft powerpoint",
+            "keynote",
+            "onlyoffice",
+            "wps presentation",
+            "impress",
+            "powerpoint",
+        ],
+        OfficeRole::Drawing => &[
+            "libreoffice draw",
+            "microsoft visio",
+            "microsoft publisher",
+            "draw",
+        ],
+        OfficeRole::Database => &["libreoffice base", "microsoft access"],
+        OfficeRole::Formula => &["libreoffice math"],
+        OfficeRole::Suite => &[
+            "libreoffice",
+            "microsoft 365",
+            "microsoft office",
+            "onlyoffice",
+            "wps office",
+            "libreoffice writer",
+            "microsoft word",
+        ],
+    };
+
+    // 1. Se o usuário pediu explicitamente uma marca e ELA está instalada, abre essa exata.
+    if let Some(brand) = preferred_brand {
+        let exact_match = apps.iter().find(|app| {
+            let n = normalize(&app.name);
+            let brand_hit = match brand {
+                "excel" => n.contains("excel"),
+                "calc" => n.contains("calc") && n.contains("libreoffice"),
+                "numbers" => n == "numbers",
+                "word" => n.contains("word") && !n.contains("password"),
+                "writer" => n.contains("writer"),
+                "pages" => n == "pages",
+                "powerpoint" => n.contains("powerpoint"),
+                "impress" => n.contains("impress"),
+                "keynote" => n == "keynote",
+                "visio" => n.contains("visio") || n.contains("publisher"),
+                "draw" => n.contains("draw") && n.contains("libreoffice"),
+                "access" => n.contains("access") && n.contains("microsoft"),
+                "base" => n.contains("base") && n.contains("libreoffice"),
+                "math" => n.contains("math") && n.contains("libreoffice"),
+                "microsoft" => n.contains("microsoft office") || n.contains("microsoft 365"),
+                "libreoffice" => n == "libreoffice",
+                _ => false,
+            };
+            brand_hit
+        });
+        if exact_match.is_some() {
+            return exact_match;
+        }
+    }
+
+    // 2. Caso contrário, escolhe automaticamente o equivalente da suíte instalada na máquina!
+    for candidate in role_candidates {
+        // Para `OfficeRole::Suite`, prefere a entrada exata do start center ("libreoffice") antes de sub-apps.
+        if role == OfficeRole::Suite && *candidate == "libreoffice" {
+            if let Some(app) = apps.iter().find(|a| normalize(&a.name) == "libreoffice") {
+                return Some(app);
+            }
+        }
+        if let Some(app) = apps
+            .iter()
+            .find(|app| app_matches_office_candidate(app, candidate))
+        {
+            return Some(app);
+        }
+    }
+
+    None
+}
+
+/// Resume qual suíte Office está instalada (LibreOffice, Microsoft Office, OnlyOffice, WPS, Apple iWork)
+/// para o contexto dinâmico da IA e relatórios de ambiente.
+pub fn describe_installed_office_suite(apps: &[InstalledApp]) -> Option<String> {
+    let has_lo = apps.iter().any(|a| normalize(&a.name).contains("libreoffice"));
+    let has_ms = apps.iter().any(|a| {
+        let n = normalize(&a.name);
+        n.contains("microsoft excel")
+            || n.contains("microsoft word")
+            || n.contains("microsoft powerpoint")
+            || n.contains("microsoft 365")
+            || n.contains("microsoft office")
+    });
+    let has_only = apps.iter().any(|a| normalize(&a.name).contains("onlyoffice"));
+    let has_iwork = apps
+        .iter()
+        .any(|a| matches!(normalize(&a.name).as_str(), "numbers" | "pages" | "keynote"));
+
+    let mut suites = Vec::new();
+    if has_lo {
+        suites.push("LibreOffice (Calc=Planilha/Excel, Writer=Documento/Word, Impress=Apresentação/PowerPoint, Draw=Visio)");
+    }
+    if has_ms {
+        suites.push("Microsoft Office (Excel=Planilha/Calc, Word=Documento/Writer, PowerPoint=Apresentação/Impress)");
+    }
+    if has_only {
+        suites.push("OnlyOffice");
+    }
+    if has_iwork {
+        suites.push("Apple iWork (Numbers=Planilha, Pages=Documento, Keynote=Apresentação)");
+    }
+    if suites.is_empty() {
+        None
+    } else {
+        Some(suites.join(" + "))
+    }
+}
+
 pub fn best_match<'a>(query: &str, apps: &'a [InstalledApp]) -> Option<&'a InstalledApp> {
+    if let Some(office) = resolve_office_suite_app(query, apps) {
+        return Some(office);
+    }
     ranked(query, apps, MATCH_MIN).into_iter().next().map(|(_, app)| app)
 }
 
@@ -1777,6 +2157,58 @@ mod tests {
 
         // Desinstaladores / updaters NUNCA entram no catálogo
         assert!(!discovered.iter().any(|a| a.name.to_lowercase().contains("unins") || a.name.to_lowercase().contains("update")));
+    }
+
+    #[test]
+    fn maps_libreoffice_and_microsoft_office_equivalents_by_installed_suite() {
+        let mk = |name: &str| InstalledApp {
+            name: name.to_string(),
+            aliases: Vec::new(),
+            launch: format!("/apps/{}", name),
+        };
+
+        // Máquina com LibreOffice (ex.: Linux/Asmonux/Windows sem MS Office)
+        let lo_suite = vec![
+            mk("LibreOffice"),
+            mk("LibreOffice Calc"),
+            mk("LibreOffice Writer"),
+            mk("LibreOffice Impress"),
+            mk("LibreOffice Draw"),
+            mk("LibreOffice Base"),
+        ];
+        assert_eq!(best_match("planilha", &lo_suite).map(|a| a.name.as_str()), Some("LibreOffice Calc"));
+        assert_eq!(best_match("uma planilha", &lo_suite).map(|a| a.name.as_str()), Some("LibreOffice Calc"));
+        assert_eq!(best_match("excel", &lo_suite).map(|a| a.name.as_str()), Some("LibreOffice Calc"));
+        assert_eq!(best_match("word", &lo_suite).map(|a| a.name.as_str()), Some("LibreOffice Writer"));
+        assert_eq!(best_match("documento", &lo_suite).map(|a| a.name.as_str()), Some("LibreOffice Writer"));
+        assert_eq!(best_match("powerpoint", &lo_suite).map(|a| a.name.as_str()), Some("LibreOffice Impress"));
+        assert_eq!(best_match("apresentação", &lo_suite).map(|a| a.name.as_str()), Some("LibreOffice Impress"));
+        assert_eq!(best_match("visio", &lo_suite).map(|a| a.name.as_str()), Some("LibreOffice Draw"));
+        assert_eq!(best_match("access", &lo_suite).map(|a| a.name.as_str()), Some("LibreOffice Base"));
+        assert_eq!(best_match("pacote office", &lo_suite).map(|a| a.name.as_str()), Some("LibreOffice"));
+        assert_eq!(best_match("microsoft office", &lo_suite).map(|a| a.name.as_str()), Some("LibreOffice"));
+
+        // Máquina com Pacote Microsoft Office (ex.: Windows/macOS sem LibreOffice)
+        let ms_suite = vec![
+            mk("Microsoft 365"),
+            mk("Microsoft Excel"),
+            mk("Microsoft Word"),
+            mk("Microsoft PowerPoint"),
+            mk("Microsoft Access"),
+        ];
+        assert_eq!(best_match("planilha", &ms_suite).map(|a| a.name.as_str()), Some("Microsoft Excel"));
+        assert_eq!(best_match("calc", &ms_suite).map(|a| a.name.as_str()), Some("Microsoft Excel"));
+        assert_eq!(best_match("writer", &ms_suite).map(|a| a.name.as_str()), Some("Microsoft Word"));
+        assert_eq!(best_match("impress", &ms_suite).map(|a| a.name.as_str()), Some("Microsoft PowerPoint"));
+        assert_eq!(best_match("base", &ms_suite).map(|a| a.name.as_str()), Some("Microsoft Access"));
+        assert_eq!(best_match("libreoffice", &ms_suite).map(|a| a.name.as_str()), Some("Microsoft 365"));
+        assert_eq!(best_match("pacote office", &ms_suite).map(|a| a.name.as_str()), Some("Microsoft 365"));
+
+        // Máquina com AMBAS as suítes: pedido específico respeita a marca pedida!
+        let both = [lo_suite.as_slice(), ms_suite.as_slice()].concat();
+        assert_eq!(best_match("excel", &both).map(|a| a.name.as_str()), Some("Microsoft Excel"));
+        assert_eq!(best_match("calc", &both).map(|a| a.name.as_str()), Some("LibreOffice Calc"));
+        assert!(best_match("planilha", &both).is_some());
     }
 
     #[cfg(target_os = "linux")]
