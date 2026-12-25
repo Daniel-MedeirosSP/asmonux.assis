@@ -176,6 +176,28 @@ body {
   cursor: default;
 }
 
+.quick-box-clock {
+  position: relative;
+  border-color: #3b82f6;
+  color: #93c5fd;
+}
+
+.quick-box-clock-count {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 12px;
+  height: 12px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: #2563eb;
+  color: #fff;
+  font-size: 8px;
+  font-weight: 700;
+  line-height: 12px;
+  text-align: center;
+}
+
 /* Dica com o nome do botão: aparece acima dele depois de o mouse parar ~0,4 s. */
 [data-tip] {
   position: relative;

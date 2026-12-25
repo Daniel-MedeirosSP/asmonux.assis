@@ -1,5 +1,5 @@
 import React from "react";
-import { AppWindow, Cpu, Maximize2, MemoryStick, Send, type LucideIcon } from "lucide-react";
+import { AppWindow, Clock, Cpu, Maximize2, MemoryStick, Send, type LucideIcon } from "lucide-react";
 import type { QuickResult } from "../utils/quickStats";
 
 export type QuickAction = "mem" | "cpu" | "ar";
@@ -15,6 +15,11 @@ interface QuickBoxProps {
   setup?: React.ReactNode;
   /** Contadores/alarmes ativos em tempo real. */
   timers?: React.ReactNode;
+  /** Quantidade de alertas/alarmes ativos (exibe o ícone de relógio quando > 0). */
+  timerCount?: number;
+  timersOpen?: boolean;
+  timerLabel?: string;
+  onToggleTimers?: () => void;
   value: string;
   onChange: (value: string) => void;
   onSubmit: () => void;
@@ -34,6 +39,10 @@ interface QuickBoxProps {
 export const QuickBox: React.FC<QuickBoxProps> = ({
   setup,
   timers,
+  timerCount = 0,
+  timersOpen = false,
+  timerLabel = "Alarmes ativos",
+  onToggleTimers,
   value,
   onChange,
   onSubmit,
@@ -95,6 +104,20 @@ export const QuickBox: React.FC<QuickBoxProps> = ({
             <Icon size={13} aria-hidden="true" />
           </button>
         ))}
+        {timerCount > 0 && (
+          <button
+            type="button"
+            className={`quick-box-icon quick-box-clock ${timersOpen ? "active" : ""}`}
+            aria-label={timerLabel}
+            aria-pressed={timersOpen}
+            data-tip={timerLabel}
+            data-testid="quick-box-clock-btn"
+            onClick={onToggleTimers}
+          >
+            <Clock size={13} aria-hidden="true" />
+            {timerCount > 1 && <span className="quick-box-clock-count">{timerCount}</span>}
+          </button>
+        )}
       </div>
       <button
         type="button"

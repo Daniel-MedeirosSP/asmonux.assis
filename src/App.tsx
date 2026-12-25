@@ -199,6 +199,7 @@ export const App: React.FC = () => {
   const [logsSnapshot, setLogsSnapshot] = useState<LogsSnapshot | null>(null);
   const [lastLatencyMs, setLastLatencyMs] = useState<number | null>(null);
   const [activeTimers, setActiveTimers] = useState<ActiveTimerSnapshot[]>([]);
+  const [showQuickTimers, setShowQuickTimers] = useState(true);
   const [timerNowMs, setTimerNowMs] = useState<number>(() => Date.now());
   const [osLocale, setOsLocale] = useState<AppLocale>(() => detectBrowserLocale());
 
@@ -232,7 +233,12 @@ export const App: React.FC = () => {
     });
     const unlistenTimers = listen<ActiveTimerSnapshot[]>("timers-updated", (ev) => {
       if (Array.isArray(ev.payload)) {
-        setActiveTimers(ev.payload);
+        setActiveTimers((prev) => {
+          if (ev.payload.length > prev.length) {
+            setShowQuickTimers(true);
+          }
+          return ev.payload;
+        });
         setTimerNowMs(Date.now());
       }
     });
@@ -758,7 +764,11 @@ export const App: React.FC = () => {
           {quickOpen && (
             <QuickBox
               setup={<ModelSetupCard install={modelInstall} />}
-              timers={renderTimerStrip("quick")}
+              timers={showQuickTimers ? renderTimerStrip("quick") : null}
+              timerCount={activeTimers.length}
+              timersOpen={showQuickTimers}
+              timerLabel={uiTimerText.activeHeader(activeTimers.length)}
+              onToggleTimers={() => setShowQuickTimers((v) => !v)}
               value={input}
               onChange={setInput}
               onSubmit={handleQuickSubmit}
