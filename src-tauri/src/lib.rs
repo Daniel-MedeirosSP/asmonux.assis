@@ -34,8 +34,9 @@ use connectors::calendar::{
 use connectors::office::{read_office_document, write_minimal_docx, write_xlsx_rows, OfficeReadResult};
 use connectors::terminal::{execute_terminal_command, TerminalExecutionResult};
 use connectors::timers::{
-    default_alarm_label, format_current_datetime, format_duration_localized, secs_until_clock_time,
-    ActiveTimerSnapshot, TimerAction, TimerManager,
+    classify_ringing_control, default_alarm_label, format_current_datetime,
+    format_duration_localized, secs_until_clock_time, ActiveTimerSnapshot, TimerAction,
+    TimerFiredEvent, TimerManager,
 };
 use i18n::{detect_system_locale, AppLocale, SystemLocaleInfo};
 use connectors::web_collector::fetch_safe_web_page;
@@ -310,7 +311,15 @@ async fn send_message(
         return Err("Mensagem vazia.".to_string());
     }
 
-    let mut intent = classify_intent(&trimmed);
+    let mut intent = if state.timers.has_ringing() {
+        if let Some(ctrl) = classify_ringing_control(&trimmed.to_lowercase()) {
+            FastIntent::Timer { action: ctrl }
+        } else {
+            classify_intent(&trimmed)
+        }
+    } else {
+        classify_intent(&trimmed)
+    };
     let errs = state.consecutive_errors.load(Ordering::Relaxed);
     let cached_vitals = state
         .telemetry_cache
@@ -373,6 +382,7 @@ async fn send_message(
             let schedule_one = |dur_secs: u64, lbl: String| -> ActiveTimerSnapshot {
                 let app_fire = app.clone();
                 let raise_fire = state.raising_flag.clone();
+                let timers_fire = state.timers.clone();
                 let final_lbl = if lbl.trim().is_empty() {
                     default_alarm_label(locale).to_string()
                 } else {
@@ -382,6 +392,7 @@ async fn send_message(
                     .timers
                     .schedule(dur_secs, final_lbl, locale, move |ev, remaining| {
                         let _ = app_fire.emit("timers-updated", &remaining);
+                        let _ = app_fire.emit("ringing-updated", &timers_fire.list_ringing());
                         let _ = app_fire.emit("timer-fired", &ev);
                         bring_window_to_front(&app_fire, &raise_fire);
                     })
@@ -539,6 +550,37 @@ async fn send_message(
                             AppLocale::En => format!("{} alarm(s) canceled. {} still active.", removed.len(), active.len()),
                             AppLocale::Es => format!("{} alarma(s) cancelada(s). Quedan {} activa(s).", removed.len(), active.len()),
                         }
+                    };
+                    state.consecutive_errors.store(0, Ordering::Relaxed);
+                }
+                TimerAction::DismissRinging => {
+                    let dismissed = state.timers.dismiss_ringing(None);
+                    let _ = app.emit("ringing-updated", &state.timers.list_ringing());
+                    reply_text = match (locale, dismissed.is_empty()) {
+                        (AppLocale::Pt, false) => "Alarme parado.".to_string(),
+                        (AppLocale::Pt, true) => "Nenhum alarme tocando no momento.".to_string(),
+                        (AppLocale::En, false) => "Alarm stopped.".to_string(),
+                        (AppLocale::En, true) => "No alarm is ringing right now.".to_string(),
+                        (AppLocale::Es, false) => "Alarma detenida.".to_string(),
+                        (AppLocale::Es, true) => "No hay ninguna alarma sonando ahora.".to_string(),
+                    };
+                    state.consecutive_errors.store(0, Ordering::Relaxed);
+                }
+                TimerAction::SnoozeRinging { duration_secs } => {
+                    let dismissed = state.timers.dismiss_ringing(None);
+                    let _ = app.emit("ringing-updated", &state.timers.list_ringing());
+                    let base_label = dismissed
+                        .last()
+                        .map(|d| d.label.clone())
+                        .unwrap_or_else(|| default_alarm_label(locale).to_string());
+                    let snap = schedule_one(duration_secs, base_label);
+                    let active = state.timers.list_active();
+                    let _ = app.emit("timers-updated", &active);
+                    let dur = format_duration_localized(snap.total_secs, locale);
+                    reply_text = match locale {
+                        AppLocale::Pt => format!("💤 Soneca ativada: '{}' adiado por {} (dispara às {}).", snap.label, dur, snap.fires_at_hm),
+                        AppLocale::En => format!("💤 Snoozed '{}' for {} (fires at {}).", snap.label, dur, snap.fires_at_hm),
+                        AppLocale::Es => format!("💤 Alarma '{}' pospuesta por {} (suena a las {}).", snap.label, dur, snap.fires_at_hm),
                     };
                     state.consecutive_errors.store(0, Ordering::Relaxed);
                 }
@@ -1520,6 +1562,53 @@ fn cancel_all_timers(
 }
 
 #[tauri::command]
+fn list_ringing_alarms(state: State<'_, AppState>) -> Vec<TimerFiredEvent> {
+    state.timers.list_ringing()
+}
+
+#[tauri::command]
+fn dismiss_ringing_alarm(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: Option<String>,
+) -> Result<Vec<TimerFiredEvent>, String> {
+    let _ = state.timers.dismiss_ringing(id.as_deref());
+    let remaining = state.timers.list_ringing();
+    let _ = app.emit("ringing-updated", &remaining);
+    Ok(remaining)
+}
+
+#[tauri::command]
+fn snooze_ringing_alarm(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: Option<String>,
+    duration_secs: Option<u64>,
+) -> Result<Vec<ActiveTimerSnapshot>, String> {
+    let locale = state.system_locale.locale;
+    let dismissed = state.timers.dismiss_ringing(id.as_deref());
+    let remaining_ringing = state.timers.list_ringing();
+    let _ = app.emit("ringing-updated", &remaining_ringing);
+    let label = dismissed
+        .last()
+        .map(|d| d.label.clone())
+        .unwrap_or_else(|| default_alarm_label(locale).to_string());
+    let secs = duration_secs.unwrap_or(300).max(10);
+    let app_fire = app.clone();
+    let raise_fire = state.raising_flag.clone();
+    let timers_fire = state.timers.clone();
+    state.timers.schedule(secs, label, locale, move |ev, remaining| {
+        let _ = app_fire.emit("timers-updated", &remaining);
+        let _ = app_fire.emit("ringing-updated", &timers_fire.list_ringing());
+        let _ = app_fire.emit("timer-fired", &ev);
+        bring_window_to_front(&app_fire, &raise_fire);
+    });
+    let active = state.timers.list_active();
+    let _ = app.emit("timers-updated", &active);
+    Ok(active)
+}
+
+#[tauri::command]
 async fn get_browser_bridge_status(
     state: State<'_, AppState>,
 ) -> Result<Option<BrowserTabSnapshot>, String> {
@@ -1633,11 +1722,14 @@ pub fn run() {
             let timers = TimerManager::with_data_dir(&cfg.data_dir);
             let restore_app = app.handle().clone();
             let restore_raise = raising_flag.clone();
+            let restore_timers = timers.clone();
             let restored_timers = timers.restore_from_disk(system_locale.locale, move || {
                 let app_fire = restore_app.clone();
                 let raise_fire = restore_raise.clone();
+                let timers_fire = restore_timers.clone();
                 Box::new(move |ev, remaining| {
                     let _ = app_fire.emit("timers-updated", &remaining);
+                    let _ = app_fire.emit("ringing-updated", &timers_fire.list_ringing());
                     let _ = app_fire.emit("timer-fired", &ev);
                     bring_window_to_front(&app_fire, &raise_fire);
                 })
@@ -1757,6 +1849,9 @@ pub fn run() {
             list_active_timers,
             cancel_timer,
             cancel_all_timers,
+            list_ringing_alarms,
+            dismiss_ringing_alarm,
+            snooze_ringing_alarm,
             log_quick_action,
             get_model_install_status,
             install_model,

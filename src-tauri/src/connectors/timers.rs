@@ -33,6 +33,8 @@ pub enum TimerAction {
     ListTimers,
     CancelAll,
     CancelMatching { query: String },
+    DismissRinging,
+    SnoozeRinging { duration_secs: u64 },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -60,6 +62,7 @@ struct RunningTimer {
 #[derive(Clone, Default)]
 pub struct TimerManager {
     inner: Arc<Mutex<HashMap<String, RunningTimer>>>,
+    ringing: Arc<Mutex<Vec<TimerFiredEvent>>>,
     storage_path: Option<PathBuf>,
 }
 
@@ -68,8 +71,36 @@ impl TimerManager {
         let storage_path = data_dir.join("timers").join("alarms.json");
         Self {
             inner: Arc::new(Mutex::new(HashMap::new())),
+            ringing: Arc::new(Mutex::new(Vec::new())),
             storage_path: Some(storage_path),
         }
+    }
+
+    pub fn list_ringing(&self) -> Vec<TimerFiredEvent> {
+        self.ringing.lock().unwrap().clone()
+    }
+
+    pub fn has_ringing(&self) -> bool {
+        !self.ringing.lock().unwrap().is_empty()
+    }
+
+    pub fn dismiss_ringing(&self, id: Option<&str>) -> Vec<TimerFiredEvent> {
+        let mut guard = self.ringing.lock().unwrap();
+        let dismissed = if let Some(target_id) = id {
+            let mut out = Vec::new();
+            guard.retain(|ev| {
+                if ev.id == target_id {
+                    out.push(ev.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+            out
+        } else {
+            std::mem::take(&mut *guard)
+        };
+        dismissed
     }
 
     pub fn list_active(&self) -> Vec<ActiveTimerSnapshot> {
@@ -175,6 +206,7 @@ impl TimerManager {
         };
 
         let map_ref = self.inner.clone();
+        let ringing_ref = self.ringing.clone();
         let storage_ref = self.storage_path.clone();
         let id_clone = id.clone();
         let label_clone = clean_label.clone();
@@ -205,6 +237,10 @@ impl TimerManager {
                 fired_at_hm: now_hm,
                 message: message.clone(),
             };
+            {
+                let mut r_guard = ringing_ref.lock().unwrap();
+                r_guard.push(event.clone());
+            }
             let notify_title = format!("Asmonux.Assis — {}", label_clone);
             std::thread::spawn(move || {
                 send_os_alarm_notification(&notify_title, &message);
@@ -467,8 +503,118 @@ static DURATION_PART_RE: Lazy<Regex> = Lazy::new(|| {
 });
 
 static CLOCK_TIME_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)(?:às|as|at|a\s+las|para(?:\s+as|\s+às|\s+las)?|pra(?:\s+as|\s+às)?)\s+(\d{1,2})(?:[:h](\d{2})|h)\b").unwrap()
+    Regex::new(r"(?i)(?:às|as|at|a\s+las|para(?:\s+as|\s+às|\s+las)?|pra(?:\s+as|\s+às)?)\s+(\d{1,2})(?:[:h](\d{2})|h)?(?:\s*(am|pm|da\s+manh[aã]|da\s+tarde|da\s+noite|de\s+la\s+ma[nñ]ana|de\s+la\s+tarde|de\s+la\s+noche))?\b").unwrap()
 });
+
+/// Verifica se o usuário pediu para parar ou adiar (soneca) um alarme que está tocando agora (estilo Alexa).
+pub fn classify_ringing_control(lower: &str) -> Option<TimerAction> {
+    let clean = lower
+        .trim()
+        .trim_matches(|c: char| matches!(c, '!' | '.' | '?' | ','));
+
+    // Soneca / adiar ("soneca", "adiar", "adiar 10 minutos", "mais 5 minutos", "snooze", "posponer")
+    if [
+        "soneca",
+        "adiar",
+        "adia",
+        "mais ",
+        "snooze",
+        "posponer",
+        "pospon",
+        "daqui mais",
+    ]
+    .iter()
+    .any(|kw| clean.starts_with(kw) || clean.contains("soneca") || clean.contains("snooze"))
+    {
+        let dur = parse_duration_secs(clean).unwrap_or(300); // padrão Alexa: 5 min
+        return Some(TimerAction::SnoozeRinging {
+            duration_secs: dur.max(10),
+        });
+    }
+
+    // Parar / dispensar ("parar", "para", "ok", "chega", "dispensar", "silenciar", "desligar", "stop", "dismiss")
+    if matches!(
+        clean,
+        "parar"
+            | "para"
+            | "pare"
+            | "ok"
+            | "beleza"
+            | "chega"
+            | "dispensar"
+            | "dispensa"
+            | "silenciar"
+            | "silencia"
+            | "desligar"
+            | "desliga"
+            | "calar"
+            | "cala"
+            | "stop"
+            | "dismiss"
+            | "silence"
+            | "off"
+            | "detener"
+            | "apagar"
+            | "parar alarme"
+            | "para o alarme"
+            | "desliga o alarme"
+            | "desligar alarme"
+            | "silenciar alarme"
+            | "stop alarm"
+            | "dismiss alarm"
+    ) {
+        return Some(TimerAction::DismissRinging);
+    }
+
+    None
+}
+
+fn parse_duration_secs(lower: &str) -> Option<u64> {
+    let mut total_secs: u64 = 0;
+    let mut matched = false;
+    for cap in DURATION_PART_RE.captures_iter(lower) {
+        let val: u64 = cap.get(1)?.as_str().parse().ok()?;
+        let unit = cap.get(2)?.as_str().to_lowercase();
+        if unit.starts_with('h') {
+            total_secs = total_secs.saturating_add(val.saturating_mul(3600));
+            matched = true;
+        } else if unit.starts_with('m') {
+            total_secs = total_secs.saturating_add(val.saturating_mul(60));
+            matched = true;
+        } else if unit.starts_with('s') {
+            total_secs = total_secs.saturating_add(val);
+            matched = true;
+        }
+    }
+    if lower.contains("meio minuto") || lower.contains("half a minute") || lower.contains("medio minuto") {
+        total_secs = total_secs.saturating_add(30);
+        matched = true;
+    }
+    if lower.contains("meia hora") || lower.contains("half an hour") || lower.contains("media hora") {
+        total_secs = total_secs.saturating_add(1800);
+        matched = true;
+    }
+    if !matched && (lower.contains("uma hora") || lower.contains("one hour") || lower.contains("una hora")) {
+        total_secs = 3600;
+        matched = true;
+    }
+    if !matched && (lower.contains("um minuto") || lower.contains("one minute") || lower.contains("un minuto")) {
+        total_secs = 60;
+        matched = true;
+    }
+    if matched && (lower.contains(" e meio") || lower.contains(" e meia") || lower.contains(" and a half")) {
+        if lower.contains("hora") || lower.contains("hour") {
+            total_secs = total_secs.saturating_add(1800);
+        } else if lower.contains("min") {
+            total_secs = total_secs.saturating_add(30);
+        }
+    }
+    if matched && total_secs > 0 {
+        Some(total_secs)
+    } else {
+        None
+    }
+}
 
 /// Classifica pedidos de alarme/timer (inclui múltiplos alarmes separados por `;` e idiomas PT/EN/ES).
 pub fn classify_timer_action(raw: &str, lower: &str) -> Option<TimerAction> {
@@ -631,55 +777,63 @@ fn classify_single_timer_action(raw: &str, lower: &str) -> Option<TimerAction> {
         return Some(TimerAction::ListTimers);
     }
 
-    // 3. Duração relativa ("10 minutos", "1 hora e 30 minutos", "45s", "10 minutes")
-    let mut total_secs: u64 = 0;
-    let mut matched_any_duration = false;
-    for cap in DURATION_PART_RE.captures_iter(lower) {
-        let val: u64 = cap.get(1)?.as_str().parse().ok()?;
-        let unit = cap.get(2)?.as_str().to_lowercase();
-        if unit.starts_with('h') {
-            total_secs = total_secs.saturating_add(val.saturating_mul(3600));
-            matched_any_duration = true;
-        } else if unit.starts_with('m') {
-            total_secs = total_secs.saturating_add(val.saturating_mul(60));
-            matched_any_duration = true;
-        } else if unit.starts_with('s') {
-            total_secs = total_secs.saturating_add(val);
-            matched_any_duration = true;
-        }
-    }
-
-    let looks_like_clock_alarm = CLOCK_TIME_RE.is_match(lower);
-    if matched_any_duration
-        && total_secs > 0
-        && !(looks_like_clock_alarm
+    // 3. Duração relativa ("10 minutos", "1 hora e 30 minutos", "45s", "meio minuto", "meia hora")
+    let parsed_dur = parse_duration_secs(lower);
+    let looks_like_clock_alarm = CLOCK_TIME_RE.captures(lower).is_some_and(|c| {
+        // Exige separador de horário (`:`, `h`) OU período (`da manhã/tarde/noite`, `am/pm`)
+        // para não confundir "para 2 minutos" com relógio!
+        c.get(2).is_some()
+            || c.get(3).is_some()
+            || c.get(0).is_some_and(|m| m.as_str().to_lowercase().contains('h'))
+    });
+    if let Some(total_secs) = parsed_dur {
+        if !(looks_like_clock_alarm
             && !lower.contains("min")
             && !lower.contains("seg")
             && !lower.contains("sec")
             && !lower.contains("hora")
             && !lower.contains("hour"))
-    {
-        let label = extract_timer_label(raw);
-        return Some(TimerAction::SetCountdown {
-            duration_secs: total_secs,
-            label,
-        });
-    }
-
-    // 4. Alarme de horário fixo ("alarme às 17:30", "alarm at 07:30", "alarma a las 18:00")
-    if let Some(cap) = CLOCK_TIME_RE.captures(lower) {
-        let hour: u32 = cap.get(1)?.as_str().parse().ok()?;
-        let minute: u32 = cap
-            .get(2)
-            .and_then(|m| m.as_str().parse().ok())
-            .unwrap_or(0);
-        if hour < 24 && minute < 60 {
+        {
             let label = extract_timer_label(raw);
-            return Some(TimerAction::SetClockAlarm {
-                hour,
-                minute,
+            return Some(TimerAction::SetCountdown {
+                duration_secs: total_secs,
                 label,
             });
+        }
+    }
+
+    // 4. Alarme de horário fixo ("alarme às 17:30", "alarme às 8 da noite", "alarm at 7:30 pm")
+    if let Some(cap) = CLOCK_TIME_RE.captures(lower) {
+        let has_clock_marker = cap.get(2).is_some()
+            || cap.get(3).is_some()
+            || cap.get(0).is_some_and(|m| m.as_str().to_lowercase().contains('h'));
+        if has_clock_marker {
+            let mut hour: u32 = cap.get(1)?.as_str().parse().ok()?;
+            let minute: u32 = cap
+                .get(2)
+                .and_then(|m| m.as_str().parse().ok())
+                .unwrap_or(0);
+            if let Some(period_m) = cap.get(3) {
+                let p = period_m.as_str().to_lowercase();
+                if (p == "pm" || p.contains("tarde") || p.contains("noite") || p.contains("noche"))
+                    && hour >= 1
+                    && hour < 12
+                {
+                    hour += 12;
+                } else if (p == "am" || p.contains("manh") || p.contains("mañ") || p.contains("man"))
+                    && hour == 12
+                {
+                    hour = 0;
+                }
+            }
+            if hour < 24 && minute < 60 {
+                let label = extract_timer_label(raw);
+                return Some(TimerAction::SetClockAlarm {
+                    hour,
+                    minute,
+                    label,
+                });
+            }
         }
     }
 
@@ -704,8 +858,15 @@ fn extract_cancel_query(raw: &str) -> String {
 }
 
 fn extract_timer_label(raw: &str) -> String {
+    static NATURAL_DUR_RE: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(
+            r"(?i)\b(meio\s+minuto|meia\s+hora|uma\s+hora|um\s+minuto|half\s+a\s+minute|half\s+an\s+hour|one\s+hour|one\s+minute|medio\s+minuto|media\s+hora|una\s+hora|un\s+minuto|e\s+meio|e\s+meia|and\s+a\s+half)\b",
+        )
+        .unwrap()
+    });
     let cleaned = DURATION_PART_RE.replace_all(raw, " ");
     let cleaned = CLOCK_TIME_RE.replace_all(&cleaned, " ");
+    let cleaned = NATURAL_DUR_RE.replace_all(&cleaned, " ");
     static NOISE_RE: Lazy<Regex> = Lazy::new(|| {
         Regex::new(
             r"(?i)\b(agendar|agende|agenda|criar|crie|cria|colocar|coloca|coloque|definir|defina|marcar|marque|ativar|ativa|ative|iniciar|inicia|inicie|configurar|configure|programar|programe|botar|bota|set|create|start|add|schedule|pon|poner|crear|programa|um|uma|o|a|an|the|un|una|alarme|alarmes|alarm|alarms|alarma|alarmas|alerta|alertas|alert|alerts|aleta|aviso|avisos|lembrete|lembretes|reminder|reminders|recordatorio|recordatorios|timer|timers|temporizador|despertador|contador|cronometro|cronômetro|contagem|regressiva|countdown|me|avise|avisa|avisar|lembre|lembra|remind|notify|wake|avísame|avisame|recuérdame|recuerdame|daqui|em|in|en|de|for|to|para|pra|por|favor|please|com|with|con|nome|titulo|título|chamado|called|sobre|about|e|and|y|às|as|at|las)\b",
@@ -926,6 +1087,42 @@ mod tests {
         assert!(format_current_datetime(AppLocale::Pt).starts_with("Agora são "));
         assert!(format_current_datetime(AppLocale::En).starts_with("It is "));
         assert!(format_current_datetime(AppLocale::Es).starts_with("Son las "));
+    }
+
+    #[test]
+    fn parses_alexa_natural_phrases_and_ringing_controls() {
+        assert_eq!(
+            classify_timer_action("alarme às 8 da noite jantar", "alarme às 8 da noite jantar"),
+            Some(TimerAction::SetClockAlarm {
+                hour: 20,
+                minute: 0,
+                label: "Jantar".to_string(),
+            })
+        );
+        assert_eq!(
+            classify_timer_action("timer de meio minuto", "timer de meio minuto"),
+            Some(TimerAction::SetCountdown {
+                duration_secs: 30,
+                label: String::new(),
+            })
+        );
+        assert_eq!(
+            classify_timer_action("alarme de 1 minuto e meio café", "alarme de 1 minuto e meio café"),
+            Some(TimerAction::SetCountdown {
+                duration_secs: 90,
+                label: "Café".to_string(),
+            })
+        );
+        assert_eq!(classify_ringing_control("parar"), Some(TimerAction::DismissRinging));
+        assert_eq!(classify_ringing_control("stop"), Some(TimerAction::DismissRinging));
+        assert_eq!(
+            classify_ringing_control("soneca"),
+            Some(TimerAction::SnoozeRinging { duration_secs: 300 })
+        );
+        assert_eq!(
+            classify_ringing_control("adiar 10 minutos"),
+            Some(TimerAction::SnoozeRinging { duration_secs: 600 })
+        );
     }
 
     #[tokio::test]

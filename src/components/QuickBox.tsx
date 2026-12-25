@@ -18,8 +18,11 @@ interface QuickBoxProps {
   /** Quantidade de alertas/alarmes ativos (exibe o ícone de relógio quando > 0). */
   timerCount?: number;
   timersOpen?: boolean;
+  timerRinging?: boolean;
   timerLabel?: string;
   onToggleTimers?: () => void;
+  /** Card de alarme tocando estilo Alexa (Parar / Soneca +5 min). */
+  ringingBanner?: React.ReactNode;
   value: string;
   onChange: (value: string) => void;
   onSubmit: () => void;
@@ -41,8 +44,10 @@ export const QuickBox: React.FC<QuickBoxProps> = ({
   timers,
   timerCount = 0,
   timersOpen = false,
+  timerRinging = false,
   timerLabel = "Alarmes ativos",
   onToggleTimers,
+  ringingBanner,
   value,
   onChange,
   onSubmit,
@@ -107,7 +112,7 @@ export const QuickBox: React.FC<QuickBoxProps> = ({
         {timerCount > 0 && (
           <button
             type="button"
-            className={`quick-box-icon quick-box-clock ${timersOpen ? "active" : ""}`}
+            className={`quick-box-icon quick-box-clock ${timersOpen ? "active" : ""} ${timerRinging ? "ringing" : ""}`}
             aria-label={timerLabel}
             aria-pressed={timersOpen}
             data-tip={timerLabel}
@@ -130,6 +135,8 @@ export const QuickBox: React.FC<QuickBoxProps> = ({
         <Maximize2 size={12} aria-hidden="true" />
       </button>
     </div>
+
+    {ringingBanner}
 
     {timers}
 

@@ -94,24 +94,25 @@ function playAlarmChime(): void {
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
     const ctx = new AudioCtx();
-    const notes = [880, 1174.66, 1318.51];
+    // Toque harmônico ascendente estilo Alexa (C5 -> E5 -> G5 -> C6)
+    const notes = [523.25, 659.25, 783.99, 1046.5];
     notes.forEach((freq, idx) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.type = "sine";
+      osc.type = "triangle";
       osc.frequency.value = freq;
-      const start = ctx.currentTime + idx * 0.18;
+      const start = ctx.currentTime + idx * 0.14;
       gain.gain.setValueAtTime(0.001, start);
-      gain.gain.exponentialRampToValueAtTime(0.22, start + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.25);
+      gain.gain.exponentialRampToValueAtTime(0.24, start + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.32);
       osc.connect(gain);
       gain.connect(ctx.destination);
       osc.start(start);
-      osc.stop(start + 0.26);
+      osc.stop(start + 0.34);
     });
     window.setTimeout(() => {
       ctx.close().catch(() => {});
-    }, 1000);
+    }, 1200);
   } catch {
     // Web Audio indisponível no ambiente de teste
   }
@@ -131,6 +132,10 @@ const TIMER_UI_TEXT: Record<
     cancelAll: string;
     cancelOne: string;
     defaultFired: string;
+    ringingTitle: string;
+    ringingBadge: string;
+    stopBtn: string;
+    snoozeBtn: string;
   }
 > = {
   pt: {
@@ -138,18 +143,30 @@ const TIMER_UI_TEXT: Record<
     cancelAll: "Cancelar todos",
     cancelOne: "Cancelar alarme",
     defaultFired: "⏰ Alarme disparado!",
+    ringingTitle: "⏰ Alarme tocando!",
+    ringingBadge: "⏰ TOCANDO!",
+    stopBtn: "⏹ Parar",
+    snoozeBtn: "💤 +5 min",
   },
   en: {
     activeHeader: (n) => `Active alarms (${n})`,
     cancelAll: "Cancel all",
     cancelOne: "Cancel alarm",
     defaultFired: "⏰ Alarm fired!",
+    ringingTitle: "⏰ Alarm ringing!",
+    ringingBadge: "⏰ RINGING!",
+    stopBtn: "⏹ Stop",
+    snoozeBtn: "💤 +5 min",
   },
   es: {
     activeHeader: (n) => `Alarmas activas (${n})`,
     cancelAll: "Cancelar todas",
     cancelOne: "Cancelar alarma",
     defaultFired: "⏰ ¡Alarma activada!",
+    ringingTitle: "⏰ ¡Alarma sonando!",
+    ringingBadge: "⏰ ¡SONANDO!",
+    stopBtn: "⏹ Parar",
+    snoozeBtn: "💤 +5 min",
   },
 };
 
@@ -199,6 +216,7 @@ export const App: React.FC = () => {
   const [logsSnapshot, setLogsSnapshot] = useState<LogsSnapshot | null>(null);
   const [lastLatencyMs, setLastLatencyMs] = useState<number | null>(null);
   const [activeTimers, setActiveTimers] = useState<ActiveTimerSnapshot[]>([]);
+  const [ringingAlarms, setRingingAlarms] = useState<TimerFiredEvent[]>([]);
   const [showQuickTimers, setShowQuickTimers] = useState(true);
   const [timerNowMs, setTimerNowMs] = useState<number>(() => Date.now());
   const [osLocale, setOsLocale] = useState<AppLocale>(() => detectBrowserLocale());
@@ -224,6 +242,11 @@ export const App: React.FC = () => {
         if (Array.isArray(list)) setActiveTimers(list);
       })
       .catch(() => {});
+    invoke<TimerFiredEvent[]>("list_ringing_alarms")
+      .then((list) => {
+        if (Array.isArray(list)) setRingingAlarms(list);
+      })
+      .catch(() => {});
     loadCustomAvatars()
       .then(() => setAllAvatars(getAllAvatars()))
       .catch(() => {});
@@ -242,9 +265,18 @@ export const App: React.FC = () => {
         setTimerNowMs(Date.now());
       }
     });
+    const unlistenRinging = listen<TimerFiredEvent[]>("ringing-updated", (ev) => {
+      if (Array.isArray(ev.payload)) {
+        setRingingAlarms(ev.payload);
+      }
+    });
     const unlistenTimerFired = listen<TimerFiredEvent>("timer-fired", (ev) => {
       const msg = ev.payload?.message || "⏰ Alarme disparado!";
-      playAlarmChime();
+      if (ev.payload) {
+        setRingingAlarms((prev) =>
+          prev.some((r) => r.id === ev.payload.id) ? prev : [...prev, ev.payload]
+        );
+      }
       setMood("smile");
       setQuickActive(null);
       setQuickReply(msg);
@@ -257,10 +289,27 @@ export const App: React.FC = () => {
     return () => {
       unlistenLlm.then((u) => u()).catch(() => {});
       unlistenTimers.then((u) => u()).catch(() => {});
+      unlistenRinging.then((u) => u()).catch(() => {});
       unlistenTimerFired.then((u) => u()).catch(() => {});
       if (speakTimerRef.current !== null) window.clearTimeout(speakTimerRef.current);
     };
   }, []);
+
+  // Toque em loop estilo Alexa enquanto houver alarme disparado (auto-silencia após 3 min).
+  useEffect(() => {
+    if (ringingAlarms.length === 0) return;
+    playAlarmChime();
+    let ticks = 0;
+    const id = window.setInterval(() => {
+      ticks += 1;
+      if (ticks >= 68) {
+        window.clearInterval(id);
+        return;
+      }
+      playAlarmChime();
+    }, 2600);
+    return () => window.clearInterval(id);
+  }, [ringingAlarms.length]);
 
   useEffect(() => {
     if (activeTimers.length === 0) return;
@@ -702,7 +751,65 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleDismissRinging = async (id?: string) => {
+    setRingingAlarms((prev) => (id ? prev.filter((r) => r.id !== id) : []));
+    try {
+      const remaining = await invoke<TimerFiredEvent[]>("dismiss_ringing_alarm", {
+        id: id ?? null,
+      });
+      if (Array.isArray(remaining)) setRingingAlarms(remaining);
+    } catch {
+      // Safe fallback
+    }
+  };
+
+  const handleSnoozeRinging = async (id?: string, durationSecs = 300) => {
+    setRingingAlarms((prev) => (id ? prev.filter((r) => r.id !== id) : []));
+    try {
+      const active = await invoke<ActiveTimerSnapshot[]>("snooze_ringing_alarm", {
+        id: id ?? null,
+        durationSecs,
+      });
+      if (Array.isArray(active)) {
+        setActiveTimers(active);
+        setShowQuickTimers(true);
+      }
+    } catch {
+      // Safe fallback
+    }
+  };
+
   const uiTimerText = TIMER_UI_TEXT[osLocale];
+
+  const renderRingingBanner = (variant: "quick" | "panel") =>
+    ringingAlarms.length > 0 ? (
+      <div
+        className={`ringing-banner ${variant}`}
+        role="alert"
+        data-testid="ringing-alarm-card"
+      >
+        <div className="ringing-banner-title">{uiTimerText.ringingTitle}</div>
+        <div className="ringing-banner-sub">
+          {ringingAlarms.map((r) => `${r.label} (${r.fired_at_hm})`).join(" · ")}
+        </div>
+        <div className="ringing-banner-actions">
+          <button
+            type="button"
+            className="ringing-btn stop"
+            onClick={() => handleDismissRinging()}
+          >
+            {uiTimerText.stopBtn}
+          </button>
+          <button
+            type="button"
+            className="ringing-btn snooze"
+            onClick={() => handleSnoozeRinging(ringingAlarms[ringingAlarms.length - 1]?.id, 300)}
+          >
+            {uiTimerText.snoozeBtn}
+          </button>
+        </div>
+      </div>
+    ) : null;
 
   const renderTimerStrip = (variant: "quick" | "panel") =>
     activeTimers.length > 0 ? (
@@ -743,8 +850,11 @@ export const App: React.FC = () => {
 
   if (widgetMode !== "panel") {
     const quickOpen = widgetMode === "quick";
+    const totalAlarmIndicators = activeTimers.length + ringingAlarms.length;
     const timerBadge =
-      activeTimers.length > 0
+      ringingAlarms.length > 0
+        ? uiTimerText.ringingBadge
+        : activeTimers.length > 0
         ? `⏱ ${formatCountdown(activeTimers[0].fires_at_epoch_ms - timerNowMs)}${
             activeTimers.length > 1 ? ` (+${activeTimers.length - 1})` : ""
           }`
@@ -764,10 +874,16 @@ export const App: React.FC = () => {
           {quickOpen && (
             <QuickBox
               setup={<ModelSetupCard install={modelInstall} />}
+              ringingBanner={renderRingingBanner("quick")}
               timers={showQuickTimers ? renderTimerStrip("quick") : null}
-              timerCount={activeTimers.length}
+              timerCount={totalAlarmIndicators}
               timersOpen={showQuickTimers}
-              timerLabel={uiTimerText.activeHeader(activeTimers.length)}
+              timerRinging={ringingAlarms.length > 0}
+              timerLabel={
+                ringingAlarms.length > 0
+                  ? uiTimerText.ringingTitle
+                  : uiTimerText.activeHeader(activeTimers.length)
+              }
               onToggleTimers={() => setShowQuickTimers((v) => !v)}
               value={input}
               onChange={setInput}
@@ -890,6 +1006,7 @@ export const App: React.FC = () => {
           </div>
 
           <ModelSetupCard install={modelInstall} />
+          {renderRingingBanner("panel")}
           {renderTimerStrip("panel")}
           <main className="chat-feed">
             {messages.map((m) => (
