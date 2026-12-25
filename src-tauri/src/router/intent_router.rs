@@ -15,7 +15,7 @@ pub enum FastIntent {
     Timer { action: TimerAction },
     OsNotification { title: String, message: String },
     CreateDocument { spec: CreateDocumentSpec },
-    OpenWebsite { url: String },
+    OpenWebsite { url: String, browser: Option<String> },
     MathCalculation { expression: String },
     Calendar { action: CalendarAction },
     Asmonux { action: AsmonuxAction },
@@ -71,8 +71,8 @@ pub fn classify_intent(input: &str) -> FastIntent {
     }
 
     // 0b1d. Direct website / URL opening ("www.uol.com.br", "uol.com.br", "abra o site github.com", "ir para youtube.com")
-    if let Some(url) = extract_website_open_request(trimmed) {
-        return FastIntent::OpenWebsite { url };
+    if let Some((url, browser)) = extract_website_open_request(trimmed) {
+        return FastIntent::OpenWebsite { url, browser };
     }
 
     // 0b2. Calendar actions (open calendar, add appointment, list appointments)
@@ -326,6 +326,44 @@ fn strip_suffix_ci<'a>(s: &'a str, suffix: &str) -> Option<&'a str> {
 }
 
 fn classify_calendar_action(trimmed: &str, lower: &str) -> Option<CalendarAction> {
+    // Adicionar / agendar / marcar / incluir compromisso ou evento (prioridade sobre "minha agenda")
+    let is_add = contains_any(
+        lower,
+        &[
+            "adicionar compromisso",
+            "adicione um compromisso",
+            "adicione compromisso",
+            "adicionar um compromisso",
+            "adiciona compromisso",
+            "incluir compromisso",
+            "incluir um compromisso",
+            "inclua um compromisso",
+            "adicionar evento",
+            "adicione um evento",
+            "incluir evento",
+            "adicionar no calendario",
+            "adicionar no calendário",
+            "adicionar na agenda",
+            "criar compromisso",
+            "criar evento",
+            "novo compromisso",
+            "novo evento",
+            "agendar ",
+            "marcar compromisso",
+            "marcar evento",
+            "marcar reuniao",
+            "marcar reunião",
+            "marcar na agenda",
+            "marcar no calendario",
+            "marcar no calendário",
+        ],
+    );
+    if is_add {
+        return Some(CalendarAction::AddEvent {
+            raw_text: trimmed.to_string(),
+        });
+    }
+
     // Listar compromissos / ver agenda
     if contains_any(
         lower,
@@ -343,36 +381,6 @@ fn classify_calendar_action(trimmed: &str, lower: &str) -> Option<CalendarAction
         ],
     ) {
         return Some(CalendarAction::ListEvents);
-    }
-
-    // Adicionar / agendar / marcar compromisso ou evento
-    let is_add = contains_any(
-        lower,
-        &[
-            "adicionar compromisso",
-            "adiciona compromisso",
-            "adicionar evento",
-            "adicionar no calendario",
-            "adicionar no calendário",
-            "criar compromisso",
-            "criar evento",
-            "novo compromisso",
-            "novo evento",
-            "agendar ",
-            "marcar compromisso",
-            "marcar evento",
-            "marcar reuniao",
-            "marcar reunião",
-            "marcar na agenda",
-            "marcar no calendario",
-            "marcar no calendário",
-            "lembrete ",
-        ],
-    );
-    if is_add {
-        return Some(CalendarAction::AddEvent {
-            raw_text: trimmed.to_string(),
-        });
     }
 
     // Abrir calendário diretamente ("calendário", "agenda", "abrir calendário", "abra a agenda")
@@ -843,16 +851,36 @@ mod tests {
         assert_eq!(classify_intent("abra o Excel"), FastIntent::OpenTarget { target: "Excel".to_string() });
         assert_eq!(
             classify_intent("abra o site www.uol.com.br"),
-            FastIntent::OpenWebsite { url: "https://www.uol.com.br".to_string() }
+            FastIntent::OpenWebsite {
+                url: "https://www.uol.com.br".to_string(),
+                browser: None,
+            }
         );
         assert_eq!(
             classify_intent("www.uol.com.br"),
-            FastIntent::OpenWebsite { url: "https://www.uol.com.br".to_string() }
+            FastIntent::OpenWebsite {
+                url: "https://www.uol.com.br".to_string(),
+                browser: None,
+            }
+        );
+        assert_eq!(
+            classify_intent("abra o uol.com.br no firefox"),
+            FastIntent::OpenWebsite {
+                url: "https://uol.com.br".to_string(),
+                browser: Some("firefox".to_string()),
+            }
         );
         assert_eq!(
             classify_intent("ir para github.com"),
-            FastIntent::OpenWebsite { url: "https://github.com".to_string() }
+            FastIntent::OpenWebsite {
+                url: "https://github.com".to_string(),
+                browser: None,
+            }
         );
+        assert!(matches!(
+            classify_intent("adicione um compromisso na minha agenda dia 26/12/2026 as 12:00 am"),
+            FastIntent::Calendar { action: CalendarAction::AddEvent { .. } }
+        ));
         assert!(matches!(
             classify_intent("criar um documento chamado plano mensal"),
             FastIntent::CreateDocument { .. }

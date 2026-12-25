@@ -17,7 +17,7 @@ use avatar::{evaluate_mood, parse_llm_mood_tag, AvatarMood, MoodContext};
 use chrono::Utc;
 use config::{LlmPowerMode, AsmonuxAssisConfig};
 use connectors::app_catalog::{installed_apps, open_bare_app_query, open_default_browser, InstalledApp};
-use connectors::apps::{collect_telemetry, open_target, TelemetrySnapshot};
+use connectors::apps::{collect_telemetry, open_target, open_url_in_browser, TelemetrySnapshot};
 use connectors::asmonux::{
     build_linux_asmonux_knowledge_context, execute_asmonux_action, inspect_asmonux_ecosystem,
     AsmonuxEcosystemSnapshot,
@@ -639,7 +639,7 @@ async fn send_message(
                 }
             }
         }
-        FastIntent::OpenWebsite { url } => {
+        FastIntent::OpenWebsite { url, browser } => {
             intent_label = "open_website".to_string();
             let locale = state.system_locale.locale;
             let is_local_dev = url.starts_with("http://localhost:")
@@ -662,16 +662,19 @@ async fn send_message(
                 reply_text = policy_err.to_string();
             } else {
                 let u = url.clone();
-                let open_res = tauri::async_runtime::spawn_blocking(move || open_target(&u))
-                    .await
-                    .map_err(|e| e.to_string())?;
+                let b = browser.clone();
+                let open_res = tauri::async_runtime::spawn_blocking(move || {
+                    open_url_in_browser(&u, b.as_deref())
+                })
+                .await
+                .map_err(|e| e.to_string())?;
                 match open_res {
-                    Ok(_) => {
+                    Ok(browser_used) => {
                         files.opened.push(url.clone());
                         reply_text = match locale {
-                            AppLocale::Pt => format!("🌐 Abrindo {} no navegador.", url),
-                            AppLocale::En => format!("🌐 Opening {} in your browser.", url),
-                            AppLocale::Es => format!("🌐 Abriendo {} en el navegador.", url),
+                            AppLocale::Pt => format!("🌐 Abrindo {} no {} (nova aba).", url, browser_used),
+                            AppLocale::En => format!("🌐 Opening {} in {} (new tab).", url, browser_used),
+                            AppLocale::Es => format!("🌐 Abriendo {} en {} (nueva pestaña).", url, browser_used),
                         };
                         state.consecutive_errors.store(0, Ordering::Relaxed);
                     }
@@ -1258,7 +1261,7 @@ async fn execute_web_search(
             });
             e.to_string()
         })?;
-        open_target(&url).map_err(|e| {
+        open_url_in_browser(&url, None).map_err(|e| {
             state.logger.log_error(ErrorLogEntry {
                 timestamp: Utc::now(),
                 failed_action: format!("open_browser: {}", url),

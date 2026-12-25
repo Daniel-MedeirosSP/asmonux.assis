@@ -140,6 +140,8 @@ fn strip_math_phrases(lower: &str) -> Option<String> {
     let mut s = lower.trim().trim_end_matches(['?', '!', '.', '=', ' ']).trim().to_string();
 
     const PREFIXES: &[&str] = &[
+        "quanto que e ",
+        "quanto que é ",
         "quanto e ",
         "quanto é ",
         "quanto da ",
