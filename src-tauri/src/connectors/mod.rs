@@ -10,3 +10,4 @@ pub mod terminal;
 pub mod timers;
 pub mod web_collector;
 pub mod window_automation;
+pub mod weather;

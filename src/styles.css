@@ -1721,3 +1721,67 @@ body {
   color: #cbd5e1;
   cursor: pointer;
 }
+
+/* Aba Configurações: localização do clima */
+.settings-weather {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 11px;
+  border-radius: 10px;
+  border: 1px solid #334155;
+  background: rgba(15, 23, 42, 0.78);
+  margin-bottom: 8px;
+}
+
+.settings-weather-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: #e2e8f0;
+}
+
+.settings-switch {
+  position: relative;
+  width: 38px;
+  height: 20px;
+  border-radius: 999px;
+  border: 1px solid #475569;
+  background: #1e293b;
+  cursor: pointer;
+  padding: 0;
+  flex-shrink: 0;
+  transition: background 0.15s ease;
+}
+
+.settings-switch.on {
+  background: #2563eb;
+  border-color: #3b82f6;
+}
+
+.settings-switch-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #e2e8f0;
+  transition: transform 0.15s ease;
+}
+
+.settings-switch.on .settings-switch-knob {
+  transform: translateX(18px);
+}
+
+.settings-weather-form {
+  display: flex;
+  gap: 6px;
+}
+
+.settings-weather-form input {
+  flex: 1;
+  min-width: 0;
+}

@@ -90,6 +90,17 @@ describe("Asmonux.Assis Widget UI", () => {
       if (cmd === "list_running_apps") {
         return Promise.resolve(["Safari", "Terminal"]);
       }
+      if (cmd === "get_weather") {
+        return Promise.resolve({
+          location: "Campinas",
+          temp_c: 27.4,
+          feels_like_c: 29.1,
+          humidity: 58,
+          wind_kph: 11.5,
+          condition: "Parcialmente nublado",
+          last_updated: "2026-12-26 14:30",
+        });
+      }
       if (cmd === "send_message") {
         return Promise.resolve({
           text: "Oi! Tudo certo por aqui.",
@@ -151,6 +162,7 @@ describe("Asmonux.Assis Widget UI", () => {
       "Memória",
       "CPU",
       "Aplicativos em execução",
+      "Clima",
     ]);
     for (const b of filters) {
       expect(b.textContent).toBe("");
@@ -209,6 +221,19 @@ describe("Asmonux.Assis Widget UI", () => {
     expect(mockInvoke).toHaveBeenCalledWith("list_running_apps");
     expect(filter("Aplicativos em execução")).toHaveAttribute("aria-pressed", "true");
     expect(filter("Memória")).toHaveAttribute("aria-pressed", "false");
+
+    // Clima: temperatura e condição na caixa rápida, e vai para o log do dia.
+    fireEvent.click(filter("Clima"));
+    expect(await resultOf("Clima · Campinas")).toEqual({
+      rows: ["Temperatura27,4°CParcialmente nublado", "Sensação térmica29,1°C", "Umidade58%", "Vento12 km/h"],
+      total: "Atualizado às14:30",
+    });
+    expect(mockInvoke).toHaveBeenCalledWith("get_weather");
+    expect(mockInvoke).toHaveBeenCalledWith("log_quick_action", {
+      action: "clima",
+      prompt: "botão clima",
+      result: expect.stringContaining("Temperatura: 27,4°C"),
+    });
   });
 
   it("clicking mem, cpu or ar a second time closes its result", async () => {
@@ -378,6 +403,52 @@ describe("Asmonux.Assis Widget UI", () => {
         engines: ["duckduckgo", "google"],
       });
     });
+  });
+
+  it("Config tab: toggle picks cidade cadastrada or IP, saves the city and validates it", async () => {
+    const base = mockInvoke.getMockImplementation()!;
+    mockInvoke.mockImplementation((cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "set_weather_location") {
+        if (args?.mode === "cadastro" && !String(args?.city ?? "").trim()) {
+          return Promise.reject("Digite o nome da cidade para usar a localização cadastrada.");
+        }
+        return Promise.resolve({
+          selected_avatar: "smartbot",
+          llm_power_mode: "auto",
+          always_on_top: false,
+          browser_bridge_port: 47891,
+          browser_bridge_token: "",
+          weather_location_mode: args?.mode,
+          weather_city: args?.city,
+        });
+      }
+      return base(cmd, args);
+    });
+
+    render(<App />);
+    await openPanel();
+    fireEvent.click(screen.getByRole("button", { name: "Config" }));
+    const toggle = await screen.findByTestId("weather-mode-switch");
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+
+    // Ligar sem cidade: erro, toggle continua desligado.
+    fireEvent.click(toggle);
+    expect(await screen.findByTestId("weather-status")).toHaveTextContent(/Digite o nome da cidade/);
+    expect(screen.getByTestId("weather-mode-switch")).toHaveAttribute("aria-checked", "false");
+
+    // Digita a cidade e salva.
+    fireEvent.change(screen.getByTestId("weather-city-input"), { target: { value: "  Campinas " } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+    await waitFor(() =>
+      expect(mockInvoke).toHaveBeenCalledWith("set_weather_location", { mode: "ip", city: "Campinas" })
+    );
+
+    fireEvent.click(screen.getByTestId("weather-mode-switch"));
+    await waitFor(() =>
+      expect(mockInvoke).toHaveBeenCalledWith("set_weather_location", { mode: "cadastro", city: "Campinas" })
+    );
+    expect(await screen.findByTestId("weather-status")).toHaveTextContent("Clima por cidade cadastrada: Campinas.");
+    expect(screen.getByTestId("weather-mode-switch")).toHaveAttribute("aria-checked", "true");
   });
 
   it("allows switching between Performance and Quality profiles in the Config tab", async () => {
