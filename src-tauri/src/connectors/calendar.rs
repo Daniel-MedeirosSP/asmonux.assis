@@ -220,6 +220,12 @@ fn build_vevent_block(uid: &str, title: &str, start: NaiveDateTime, end: NaiveDa
 fn sync_vevent_to_os_calendar(vevent: &str, _ics_path: &Path) -> bool {
     #[cfg(all(target_os = "linux", not(test)))]
     {
+        // 1. Via Evolution Data Server (D-Bus): atualiza o GNOME Calendar e o calendário da barra superior
+        //    AO VIVO em tempo real (sem precisar reiniciar o GNOME Calendar!).
+        if sync_vevent_via_eds_dbus(vevent) {
+            return true;
+        }
+        // 2. Fallback direto no arquivo calendar.ics do Evolution caso o serviço D-Bus não esteja ativo.
         if let Some(home) = dirs::home_dir() {
             let evo_path = home.join(".local/share/evolution/calendar/system/calendar.ics");
             if evo_path.is_file() {
@@ -256,11 +262,84 @@ fn sync_vevent_to_os_calendar(vevent: &str, _ics_path: &Path) -> bool {
             .is_ok()
     }
 
-    #[cfg(any(all(not(target_os = "linux"), not(target_os = "windows")), test))]
+    #[cfg(all(target_os = "macos", not(test)))]
+    {
+        let _ = vevent;
+        Command::new("open")
+            .arg(_ics_path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .is_ok()
+    }
+
+    #[cfg(any(
+        all(not(target_os = "linux"), not(target_os = "windows"), not(target_os = "macos")),
+        test
+    ))]
     {
         let _ = vevent;
         false
     }
+}
+
+#[cfg(all(target_os = "linux", not(test)))]
+fn sync_vevent_via_eds_dbus(vevent: &str) -> bool {
+    let Ok(open_out) = Command::new("gdbus")
+        .args([
+            "call",
+            "--session",
+            "--dest",
+            "org.gnome.evolution.dataserver.Calendar8",
+            "--object-path",
+            "/org/gnome/evolution/dataserver/CalendarFactory",
+            "--method",
+            "org.gnome.evolution.dataserver.CalendarFactory.OpenCalendar",
+            "system-calendar",
+        ])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return false;
+    };
+    if !open_out.status.success() {
+        return false;
+    }
+    let stdout = String::from_utf8_lossy(&open_out.stdout);
+    // Formato: ('/org/gnome/evolution/dataserver/Subprocess/6734/2', 'org.gnome.evolution.dataserver.Calendar8')
+    let parts: Vec<&str> = stdout.split('\'').collect();
+    if parts.len() < 4 {
+        return false;
+    }
+    let obj_path = parts[1];
+    let bus_name = parts[3];
+    let escaped = vevent
+        .replace('\\', "\\\\")
+        .replace('\'', "\\'")
+        .replace('\r', "\\r")
+        .replace('\n', "\\n");
+    let array_arg = format!("['{}']", escaped);
+    Command::new("gdbus")
+        .args([
+            "call",
+            "--session",
+            "--dest",
+            bus_name,
+            "--object-path",
+            obj_path,
+            "--method",
+            "org.gnome.evolution.dataserver.Calendar.CreateObjects",
+            &array_arg,
+            "0",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
 }
 
 #[cfg(target_os = "linux")]
@@ -340,10 +419,29 @@ pub fn parse_calendar_event_text(raw: &str, now: NaiveDateTime) -> Option<Parsed
     let mut s = raw.trim().trim_end_matches(['.', '!', '?']).trim().to_string();
     let lower_orig = s.to_lowercase();
 
-    // Remove prefixos comuns de agendamento
+    // Remove prefixos e trechos genéricos de agendamento (PT/EN/ES)
     const PREFIXES: &[&str] = &[
         "por favor ",
         "pode ",
+        "poderia ",
+        "quero ",
+        "gostaria de ",
+        "eu quero ",
+        "preciso ",
+        "adicionar um compromisso ",
+        "adicione um compromisso ",
+        "adiciona um compromisso ",
+        "incluir um compromisso ",
+        "inclua um compromisso ",
+        "colocar um compromisso ",
+        "coloque um compromisso ",
+        "adicionar um evento ",
+        "adicione um evento ",
+        "adiciona um evento ",
+        "incluir um evento ",
+        "inclua um evento ",
+        "colocar um evento ",
+        "coloque um evento ",
         "adicionar compromisso no calendario ",
         "adicionar compromisso no calendário ",
         "adicionar evento no calendario ",
@@ -351,27 +449,45 @@ pub fn parse_calendar_event_text(raw: &str, now: NaiveDateTime) -> Option<Parsed
         "adicionar compromisso na agenda ",
         "adicionar no calendario ",
         "adicionar no calendário ",
+        "adicionar na agenda ",
         "adicionar compromisso ",
         "adicionar evento ",
+        "adicione compromisso ",
+        "adicione evento ",
         "adiciona compromisso ",
+        "incluir compromisso ",
+        "incluir evento ",
+        "criar um compromisso ",
+        "criar um evento ",
         "criar compromisso no calendario ",
         "criar compromisso no calendário ",
         "criar compromisso ",
         "criar evento ",
         "novo compromisso ",
         "novo evento ",
+        "agendar um compromisso ",
+        "agendar um evento ",
         "agendar compromisso ",
         "agendar evento ",
         "agendar na agenda ",
         "agendar no calendario ",
         "agendar no calendário ",
         "agendar ",
+        "marcar um compromisso ",
+        "marcar um evento ",
         "marcar compromisso ",
         "marcar evento ",
         "marcar na agenda ",
         "marcar no calendario ",
         "marcar no calendário ",
         "marcar ",
+        "add an event ",
+        "add event ",
+        "add appointment ",
+        "schedule an event ",
+        "schedule ",
+        "añadir un evento ",
+        "agregar un evento ",
         "lembrete ",
     ];
     let mut work = s.clone();
@@ -389,12 +505,11 @@ pub fn parse_calendar_event_text(raw: &str, now: NaiveDateTime) -> Option<Parsed
             break;
         }
     }
-    // Também remove "no calendário" / "na agenda" no fim
-    for suffix in [" no calendário", " no calendario", " na agenda"] {
-        let wl = work.to_lowercase();
-        if wl.ends_with(suffix) {
-            work = work[..work.len() - suffix.len()].trim().to_string();
-        }
+    // Remove frases de destino ("na minha agenda", "em minha agenda", "naminha agenda", "no meu calendário") em qualquer posição
+    if let Ok(re_dest) = regex::Regex::new(
+        r"(?i)\b(?:na\s+minha\s+agenda|em\s+minha\s+agenda|naminha\s+agenda|na\s+agenda|no\s+meu\s+calend[aá]rio|em\s+meu\s+calend[aá]rio|no\s+calend[aá]rio|to\s+my\s+calendar|on\s+my\s+calendar|in\s+my\s+calendar|en\s+mi\s+agenda|en\s+mi\s+calendario)\b",
+    ) {
+        work = re_dest.replace_all(&work, " ").to_string();
     }
     if work.is_empty() && lower_orig.is_empty() {
         return None;
@@ -404,7 +519,7 @@ pub fn parse_calendar_event_text(raw: &str, now: NaiveDateTime) -> Option<Parsed
     let mut chosen_date: Option<NaiveDate> = None;
     let mut chosen_time: Option<NaiveTime> = None;
 
-    // 1. Extrai horário (ex.: "às 14h30", "as 14:30", "14h", "09:15")
+    // 1. Extrai horário (ex.: "às 14h30", "as 14:30", "as 12:00am", "as 12:00 am", "3pm", "8 da noite")
     if let Some((t, range)) = extract_time(&work) {
         chosen_time = Some(t);
         work.replace_range(range, " ");
@@ -439,12 +554,24 @@ pub fn parse_calendar_event_text(raw: &str, now: NaiveDateTime) -> Option<Parsed
         }
     }
 
-    if title.is_empty() {
-        s = work.trim().to_string();
-        if s.is_empty() {
-            return None;
+    // Se o usuário só informou data/hora sem um nome específico (ex.: "adicione um compromisso dia 26/12/2026 as 12:00am"),
+    // usa título padrão "Compromisso" em vez de falhar!
+    let tl_final = title.to_lowercase();
+    if title.is_empty()
+        || matches!(
+            tl_final.as_str(),
+            "no" | "na" | "em" | "de" | "dia" | "as" | "às" | "am" | "pm"
+        )
+    {
+        if chosen_date.is_some() || chosen_time.is_some() {
+            title = "Compromisso".to_string();
+        } else {
+            s = work.trim().to_string();
+            if s.is_empty() {
+                return None;
+            }
+            title = s;
         }
-        title = s;
     }
 
     let date = chosen_date.unwrap_or(today);
@@ -459,13 +586,40 @@ pub fn parse_calendar_event_text(raw: &str, now: NaiveDateTime) -> Option<Parsed
 }
 
 fn extract_time(text: &str) -> Option<(NaiveTime, std::ops::Range<usize>)> {
-    let re = regex::Regex::new(r"(?i)(?:\b(?:às|as|a)\s+)?\b([01]?\d|2[0-3])(?:[:h]([0-5]\d)|h)\b").ok()?;
-    let caps = re.captures(text)?;
-    let full = caps.get(0)?;
-    let hour: u32 = caps.get(1)?.as_str().parse().ok()?;
-    let min: u32 = caps.get(2).and_then(|m| m.as_str().parse().ok()).unwrap_or(0);
-    let time = NaiveTime::from_hms_opt(hour, min, 0)?;
-    Some((time, full.start()..full.end()))
+    // Suporta: "às 14h30", "as 14:30", "14h", "09:15", "as 12:00am", "12:00 am", "3pm", "8 da noite", "3 da tarde"
+    let re = regex::Regex::new(
+        r"(?i)(?:\b(?:às|as|at|a\s+las|a)\s+)?\b([01]?\d|2[0-3])(?:[:h]([0-5]\d)|h)?\s*(am|pm|da\s+manh[aã]|da\s+tarde|da\s+noite)?\b",
+    )
+    .ok()?;
+    for caps in re.captures_iter(text) {
+        let has_min = caps.get(2).is_some();
+        let has_period = caps.get(3).is_some();
+        let full = caps.get(0)?;
+        let full_str = full.as_str().to_lowercase();
+        let has_h = full_str.contains('h');
+        let has_colon = full_str.contains(':');
+        // Exige marcador real de horário (':', 'h' ou período am/pm/da tarde/da noite) para não capturar o dia "26"!
+        if !has_min && !has_period && !has_h && !has_colon {
+            continue;
+        }
+        let mut hour: u32 = caps.get(1)?.as_str().parse().ok()?;
+        let min: u32 = caps
+            .get(2)
+            .and_then(|m| m.as_str().parse().ok())
+            .unwrap_or(0);
+        if let Some(period_m) = caps.get(3) {
+            let p = period_m.as_str().to_lowercase();
+            if (p == "pm" || p.contains("tarde") || p.contains("noite")) && hour >= 1 && hour < 12 {
+                hour += 12;
+            } else if (p == "am" || p.contains("manh")) && hour == 12 {
+                hour = 0;
+            }
+        }
+        if let Some(time) = NaiveTime::from_hms_opt(hour, min, 0) {
+            return Some((time, full.start()..full.end()));
+        }
+    }
+    None
 }
 
 fn extract_date(text: &str, today: NaiveDate) -> Option<(NaiveDate, std::ops::Range<usize>)> {
@@ -574,6 +728,22 @@ mod tests {
         let e3 = parse_calendar_event_text("marcar Deploy segunda às 9h", now).unwrap();
         assert_eq!(e3.title, "Deploy");
         assert_eq!(e3.start.format("%Y-%m-%d %H:%M").to_string(), "2026-12-28 09:00");
+
+        let e4 = parse_calendar_event_text(
+            "adicione um compromisso na minha agenda dia 26/12/2026 as 12:00am",
+            now,
+        )
+        .unwrap();
+        assert_eq!(e4.title, "Compromisso");
+        assert_eq!(e4.start.format("%Y-%m-%d %H:%M").to_string(), "2026-12-26 00:00");
+
+        let e5 = parse_calendar_event_text(
+            "quero incluir um evento em minha agenda Reunião dia 26/12/2026 as 3:30 pm",
+            now,
+        )
+        .unwrap();
+        assert_eq!(e5.title, "Reunião");
+        assert_eq!(e5.start.format("%Y-%m-%d %H:%M").to_string(), "2026-12-26 15:30");
     }
 
     #[test]
