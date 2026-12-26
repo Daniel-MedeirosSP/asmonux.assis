@@ -1,6 +1,6 @@
 [package]
 name = "asmonux-assis"
-version = "0.1.0"
+version = "0.2.0"
 description = "Asmonux.Assis - Cross-platform offline desktop AI widget"
 authors = ["igor-pompeo1 <igor.pompeo1@ibm.com>"]
 edition = "2021"
