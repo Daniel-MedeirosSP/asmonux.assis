@@ -146,13 +146,33 @@ pub fn open_target(target: &str) -> Result<String, String> {
 
     #[cfg(target_os = "windows")]
     {
-        let mapped = if is_existing_path || is_url {
+        if is_url {
+            let safe_url = effective_target.replace('\'', "''");
+            let status = Command::new("powershell")
+                .args([
+                    "-NoProfile",
+                    "-WindowStyle",
+                    "Hidden",
+                    "-Command",
+                    &format!("Start-Process -FilePath '{safe_url}'"),
+                ])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map_err(|e| e.to_string())?;
+            if status.success() {
+                return Ok(format!("Aberto no Windows: {}", effective_target));
+            }
+            return Err(not_found());
+        }
+        let mapped = if is_existing_path {
             effective_target
         } else {
             map_friendly_app_name(trimmed)
         };
         // `start` roda dentro do cmd: texto livre com & | < > ^ % viraria outro comando.
-        if !is_url && mapped.chars().any(|c| "&|<>^%\"".contains(c)) {
+        if mapped.chars().any(|c| "&|<>^%\"".contains(c)) {
             return Err(not_found());
         }
         let status = Command::new("cmd")
@@ -426,19 +446,27 @@ fn spawn_browser_with_url(kind: BrowserKind, url: &str, extra_args: &[String]) -
             BrowserKind::Safari => ("", false),
         };
         if !exe.is_empty() {
-            let mut cmd = Command::new("cmd");
-            cmd.args(["/C", "start", "", exe]);
-            for arg in extra_args {
-                cmd.arg(arg);
-            }
+            // Usa Start-Process do PowerShell com aspas simples para não quebrar URLs com `&` (query strings)!
+            let mut arg_list: Vec<String> = extra_args
+                .iter()
+                .map(|a| format!("'{}'", a.replace('\'', "''")))
+                .collect();
             if use_new_tab {
-                cmd.arg("-new-tab");
+                arg_list.push("'-new-tab'".to_string());
             }
-            cmd.arg(url)
+            arg_list.push(format!("'{}'", url.replace('\'', "''")));
+            let ps = format!(
+                "Start-Process -FilePath '{exe}' -ArgumentList @({})",
+                arg_list.join(",")
+            );
+            if Command::new("powershell")
+                .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
-                .stderr(Stdio::null());
-            if cmd.spawn().is_ok() {
+                .stderr(Stdio::null())
+                .spawn()
+                .is_ok()
+            {
                 return Ok(kind.display_name().to_string());
             }
         }

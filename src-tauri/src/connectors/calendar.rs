@@ -6,6 +6,8 @@
 //!   com o calendário local do GNOME/Evolution (`~/.local/share/evolution/calendar/system/calendar.ics`).
 
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, Utc, Weekday};
+#[cfg(all(target_os = "macos", not(test)))]
+use chrono::Timelike;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
@@ -117,7 +119,7 @@ pub fn save_calendar_event(spec: ParsedEventSpec, data_dir: &Path) -> Result<Cal
     let ics_path = cal_dir.join(format!("{}.ics", id));
     fs::write(&ics_path, &ics_content).map_err(|e| e.to_string())?;
 
-    let synced = sync_vevent_to_os_calendar(&vevent, &ics_path);
+    let synced = sync_vevent_to_os_calendar(&spec.title, spec.start, end, &vevent, &ics_path);
 
     let event = CalendarEvent {
         id,
@@ -217,9 +219,16 @@ fn build_vevent_block(uid: &str, title: &str, start: NaiveDateTime, end: NaiveDa
     )
 }
 
-fn sync_vevent_to_os_calendar(vevent: &str, _ics_path: &Path) -> bool {
+fn sync_vevent_to_os_calendar(
+    title: &str,
+    start: NaiveDateTime,
+    end: NaiveDateTime,
+    vevent: &str,
+    _ics_path: &Path,
+) -> bool {
     #[cfg(all(target_os = "linux", not(test)))]
     {
+        let _ = (title, start, end);
         // 1. Via Evolution Data Server (D-Bus): atualiza o GNOME Calendar e o calendário da barra superior
         //    AO VIVO em tempo real (sem precisar reiniciar o GNOME Calendar!).
         if sync_vevent_via_eds_dbus(vevent) {
@@ -252,9 +261,28 @@ fn sync_vevent_to_os_calendar(vevent: &str, _ics_path: &Path) -> bool {
     #[cfg(all(target_os = "windows", not(test)))]
     {
         let _ = vevent;
-        // Abre o arquivo .ics gerado para importar direto no Calendário/Outlook padrão do Windows.
-        Command::new("cmd")
-            .args(["/C", "start", "", &_ics_path.display().to_string()])
+        // 1. Tenta inserir diretamente via Outlook COM (silencioso, sem diálogo);
+        // 2. Fallback: abre o arquivo .ics no aplicativo de Calendário/New Outlook/Thunderbird padrão do Windows.
+        let t_ps = title.replace('\'', "''");
+        let start_iso = start.format("%Y-%m-%d %H:%M:%S").to_string();
+        let dur_mins = (end - start).num_minutes().max(15);
+        let ics_ps = _ics_path.display().to_string().replace('\'', "''");
+        let ps = format!(
+            "try {{ \
+               $ol = New-Object -ComObject Outlook.Application; \
+               $appt = $ol.CreateItem(1); \
+               $appt.Subject = '{t_ps}'; \
+               $appt.Start = [DateTime]::ParseExact('{start_iso}', 'yyyy-MM-dd HH:mm:ss', $null); \
+               $appt.Duration = {dur_mins}; \
+               $appt.Save(); \
+               exit 0 \
+             }} catch {{ \
+               Start-Process -FilePath '{ics_ps}'; \
+               exit 0 \
+             }}"
+        );
+        Command::new("powershell")
+            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -265,6 +293,48 @@ fn sync_vevent_to_os_calendar(vevent: &str, _ics_path: &Path) -> bool {
     #[cfg(all(target_os = "macos", not(test)))]
     {
         let _ = vevent;
+        // 1. Insere diretamente no Apple Calendar via AppleScript independente do idioma do macOS;
+        // 2. Fallback: abre o arquivo .ics se a permissão de Automação ainda não foi concedida.
+        let safe_title = title.replace('\\', "\\\\").replace('"', "'");
+        let s_secs = start.hour() * 3600 + start.minute() * 60 + start.second();
+        let e_secs = end.hour() * 3600 + end.minute() * 60 + end.second();
+        let script = format!(
+            "set sDate to current date\n\
+             set year of sDate to {sy}\n\
+             set month of sDate to {sm}\n\
+             set day of sDate to {sd}\n\
+             set time of sDate to {ss}\n\
+             set eDate to current date\n\
+             set year of eDate to {ey}\n\
+             set month of eDate to {em}\n\
+             set day of eDate to {ed}\n\
+             set time of eDate to {es}\n\
+             tell application \"Calendar\"\n\
+               set targetCal to first calendar whose writable is true\n\
+               tell targetCal\n\
+                 make new event at end with properties {{summary:\"{safe_title}\", start date:sDate, end date:eDate}}\n\
+               end tell\n\
+             end tell",
+            sy = start.year(),
+            sm = start.month(),
+            sd = start.day(),
+            ss = s_secs,
+            ey = end.year(),
+            em = end.month(),
+            ed = end.day(),
+            es = e_secs,
+        );
+        let ok = Command::new("osascript")
+            .args(["-e", &script])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if ok {
+            return true;
+        }
         Command::new("open")
             .arg(_ics_path)
             .stdin(Stdio::null())
@@ -279,7 +349,7 @@ fn sync_vevent_to_os_calendar(vevent: &str, _ics_path: &Path) -> bool {
         test
     ))]
     {
-        let _ = vevent;
+        let _ = (title, start, end, vevent);
         false
     }
 }
