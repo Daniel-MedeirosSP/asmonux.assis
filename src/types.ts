@@ -91,6 +91,18 @@ export interface TelemetrySnapshot {
   top_processes: ProcessSummary[];
 }
 
+/** Clima atual (WeatherAPI) para o botão Clima da caixa rápida. */
+export interface WeatherSnapshot {
+  location: string;
+  temp_c: number;
+  feels_like_c: number;
+  humidity: number;
+  wind_kph: number;
+  condition: string;
+  /** Horário local da medição, "AAAA-MM-DD HH:MM". */
+  last_updated: string;
+}
+
 export interface LogsSnapshot {
   /** Log do dia: "data hora - ação - prompt - resultado", uma ação por linha. */
   daily?: string[];
@@ -167,4 +179,9 @@ export interface AsmonuxAssisConfig {
   browser_bridge_port: number;
   browser_bridge_token: string;
   performance_profile?: PerformanceProfile;
+  /** Localização do clima: pelo IP (padrão) ou pela cidade cadastrada. */
+  weather_location_mode?: WeatherLocationMode;
+  weather_city?: string;
 }
+
+export type WeatherLocationMode = "ip" | "cadastro";

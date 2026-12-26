@@ -43,6 +43,8 @@ import type {
   LlmPowerMode,
   LlmStatusSnapshot,
   LogsSnapshot,
+  WeatherSnapshot,
+  WeatherLocationMode,
   AsmonuxAssisConfig,
   HardwareProfileSnapshot,
   PerformanceProfile,
@@ -56,6 +58,7 @@ import {
   formatCpu,
   formatMemory,
   formatOpenApps,
+  formatWeather,
   quickResultText,
   type QuickResult,
 } from "./utils/quickStats";
@@ -205,6 +208,9 @@ export const App: React.FC = () => {
   });
   const [hwProfile, setHwProfile] = useState<HardwareProfileSnapshot | null>(null);
   const [savingProfile, setSavingProfile] = useState(false);
+  const [weatherCityDraft, setWeatherCityDraft] = useState("");
+  const [weatherMsg, setWeatherMsg] = useState<string | null>(null);
+  const [savingWeather, setSavingWeather] = useState(false);
   const [llmStatus, setLlmStatus] = useState<LlmStatusSnapshot>(DEFAULT_LLM_STATUS);
   const [mood, setMood] = useState<AvatarMood>("smile");
   const [messages, setMessages] = useState<ChatMessageItem[]>([
@@ -257,7 +263,12 @@ export const App: React.FC = () => {
   useEffect(() => {
     // Abre só com o avatar, no canto superior direito da tela.
     applyWindowMode("avatar", { dock: true });
-    invoke<AsmonuxAssisConfig>("get_config").then(setConfig).catch(() => {});
+    invoke<AsmonuxAssisConfig>("get_config")
+      .then((cfg) => {
+        setConfig(cfg);
+        setWeatherCityDraft(cfg.weather_city ?? "");
+      })
+      .catch(() => {});
     invoke<HardwareProfileSnapshot>("get_hardware_profile")
       .then((snap) => {
         if (snap?.effective_profile) setHwProfile(snap);
@@ -422,9 +433,11 @@ export const App: React.FC = () => {
       const result =
         action === "ar"
           ? formatOpenApps(await invoke<string[]>("list_running_apps"))
-          : (action === "mem" ? formatMemory : formatCpu)(
-              await invoke<TelemetrySnapshot>("get_telemetry")
-            );
+          : action === "clima"
+            ? formatWeather(await invoke<WeatherSnapshot>("get_weather"))
+            : (action === "mem" ? formatMemory : formatCpu)(
+                await invoke<TelemetrySnapshot>("get_telemetry")
+              );
       setQuickReply(result);
       setMood("smile");
       const text = quickResultText(result);
@@ -544,6 +557,26 @@ export const App: React.FC = () => {
     setAllAvatars(updated);
     if (config.selected_avatar === avatarId) {
       await handleSelectAvatar(AVATAR_CATALOG[0].id);
+    }
+  };
+
+  /** Salva a localização do clima. Em erro (ex.: modo cidade sem cidade), mantém o estado anterior. */
+  const saveWeatherLocation = async (mode: WeatherLocationMode, city: string) => {
+    setSavingWeather(true);
+    setWeatherMsg(null);
+    try {
+      const updated = await invoke<AsmonuxAssisConfig>("set_weather_location", { mode, city: city.trim() });
+      setConfig(updated);
+      setWeatherCityDraft(updated.weather_city ?? "");
+      setWeatherMsg(
+        updated.weather_location_mode === "cadastro"
+          ? `Clima por cidade cadastrada: ${updated.weather_city}.`
+          : "Clima pela localização do IP."
+      );
+    } catch (err) {
+      setWeatherMsg(String(err));
+    } finally {
+      setSavingWeather(false);
     }
   };
 
@@ -1418,6 +1451,64 @@ export const App: React.FC = () => {
               );
             })}
           </div>
+
+          <section className="settings-weather" aria-label="Clima">
+            <div className="settings-hw-head">
+              <strong>Clima</strong>
+              <span className="settings-hw-badge ok">
+                {config.weather_location_mode === "cadastro" ? "Cidade cadastrada" : "Pelo IP"}
+              </span>
+            </div>
+            <div className="settings-weather-toggle">
+              <span id="weather-cadastro-label">Usar cidade cadastrada</span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={config.weather_location_mode === "cadastro"}
+                aria-labelledby="weather-cadastro-label"
+                disabled={savingWeather}
+                className={`settings-switch ${config.weather_location_mode === "cadastro" ? "on" : ""}`}
+                data-testid="weather-mode-switch"
+                onClick={() =>
+                  saveWeatherLocation(
+                    config.weather_location_mode === "cadastro" ? "ip" : "cadastro",
+                    weatherCityDraft
+                  )
+                }
+              >
+                <span className="settings-switch-knob" />
+              </button>
+            </div>
+            <p className="settings-hw-meta">
+              Desligado: a localização vem do IP da conexão. Ligado: usa a cidade abaixo.
+            </p>
+            <form
+              className="settings-weather-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                saveWeatherLocation(config.weather_location_mode ?? "ip", weatherCityDraft);
+              }}
+            >
+              <input
+                type="text"
+                className="form-control"
+                placeholder="Ex.: Campinas"
+                aria-label="Cidade do clima"
+                maxLength={100}
+                value={weatherCityDraft}
+                onChange={(e) => setWeatherCityDraft(e.target.value)}
+                data-testid="weather-city-input"
+              />
+              <button type="submit" className="btn btn-success" disabled={savingWeather}>
+                Salvar
+              </button>
+            </form>
+            {weatherMsg && (
+              <div className="small text-muted mt-1" role="status" data-testid="weather-status">
+                {weatherMsg}
+              </div>
+            )}
+          </section>
 
           {hwProfile && (
             <div className="settings-specs-grid">

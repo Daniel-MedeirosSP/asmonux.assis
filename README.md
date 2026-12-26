@@ -88,6 +88,50 @@ bash scripts/setup-models.sh    # macOS / Linux
 npm run tauri dev
 ```
 
+## Configurar o clima (WeatherAPI)
+
+O botão **Clima** da caixa rápida (ícone de termômetro) mostra temperatura, sensação térmica, umidade, vento e condição. Ele usa a [WeatherAPI](https://www.weatherapi.com/), que tem plano gratuito. Sem a chave, o botão apenas avisa que o clima não está configurado; o resto do app funciona normalmente.
+
+**1. Criar a conta**
+- Acesse https://www.weatherapi.com/signup e cadastre-se (plano gratuito).
+- Confirme o e-mail, se pedido.
+
+**2. Copiar a chave**
+- Entre em https://www.weatherapi.com/my/.
+- Copie o valor do campo **API Key** (uma sequência de letras e números). Não compartilhe essa chave.
+
+**3. Definir as variáveis de ambiente**
+
+A variável se chama `WEATHER_API_KEY` (obrigatória). A cidade não vai na variável: escolha-a na aba **Configurações** (passo 5).
+
+- **Linux (abrindo pelo menu, sem terminal):** crie o arquivo `~/.config/environment.d/asmonux.conf` com:
+  ```ini
+  WEATHER_API_KEY=cole_sua_chave_aqui
+  ```
+  Depois saia e entre de novo na sessão (ou reinicie).
+- **Linux (abrindo pelo terminal):** adicione ao `~/.bashrc` (ou `~/.zshrc`):
+  ```bash
+  export WEATHER_API_KEY="cole_sua_chave_aqui"
+  ```
+  Depois rode `source ~/.bashrc` ou abra um terminal novo.
+- **macOS:** no Terminal, rode `launchctl setenv WEATHER_API_KEY "cole_sua_chave_aqui"` e reinicie o app. Esse ajuste vale até reiniciar o Mac; para deixar permanente, adicione o `export` ao `~/.zshrc` e abra o app pelo terminal.
+- **Windows:** no PowerShell, rode `setx WEATHER_API_KEY "cole_sua_chave_aqui"`. Feche e abra o app de novo; `setx` só vale para programas abertos depois dele.
+
+**4. Reiniciar o Asmonux.Assis** para ele ler a variável.
+
+**5. Escolher a localização (aba Configurações):**
+- Abra a aba **Config** e vá até o cartão **Clima**.
+- Deixe o interruptor **Usar cidade cadastrada** desligado para usar a localização pelo IP da conexão (padrão).
+- Para usar uma cidade: digite o nome (ex.: `Campinas`), clique em **Salvar** e ligue o interruptor. Sem cidade digitada, o app não liga o modo e avisa.
+- A mudança vale na hora e descarta o cache do clima.
+
+**6. Testar:** clique no avatar, depois no ícone de termômetro. Se aparecer "Clima · <cidade>" com a temperatura, está pronto. Se aparecer uma mensagem de erro:
+- "defina a variável de ambiente WEATHER_API_KEY": a variável não chegou ao app. Confira o nome (maiúsculas) e reinicie pela forma descrita no seu sistema.
+- "Chave da WeatherAPI inválida": copie a chave de novo do painel e troque o valor.
+- "Cidade não encontrada": ajuste o nome da cidade na aba Configurações (nome simples, ex.: `Campinas`), ou desligue o interruptor para usar o IP.
+
+Os dados ficam em cache por 10 minutos para não gastar a cota gratuita a cada clique. A chave nunca vai para o `config.json` nem para o repositório.
+
 ## Instalador (distribuição)
 ```bash
 npm run dist

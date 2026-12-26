@@ -17,7 +17,7 @@ use avatar::{evaluate_mood, parse_llm_mood_tag, AvatarMood, MoodContext};
 use chrono::Utc;
 use config::{
     detect_hardware_profile, AsmonuxAssisConfig, HardwareProfileSnapshot, LlmPowerMode,
-    PerformanceProfile,
+    PerformanceProfile, WeatherLocationMode,
 };
 use connectors::app_catalog::{installed_apps, open_bare_app_query, open_default_browser, InstalledApp};
 use connectors::apps::{collect_telemetry, open_target, open_url_in_browser, TelemetrySnapshot};
@@ -40,6 +40,7 @@ use connectors::office::{
     CreatedDocumentInfo, CreateDocumentSpec, DocumentFormat, OfficeReadResult,
 };
 use connectors::terminal::{execute_terminal_command, TerminalExecutionResult};
+use connectors::weather::{self, WeatherSnapshot};
 use connectors::timers::{
     classify_ringing_control, default_alarm_label, format_current_datetime,
     format_duration_localized, secs_until_clock_time, ActiveTimerSnapshot, TimerAction,
@@ -93,6 +94,8 @@ pub struct AppState {
     pub raising_flag: Arc<AtomicBool>,
     pub system_locale: SystemLocaleInfo,
     pub telemetry_cache: Arc<tokio::sync::Mutex<Option<(Instant, TelemetrySnapshot)>>>,
+    /// Clima atual, guardado por alguns minutos para não gastar a cota da WeatherAPI a cada clique.
+    pub weather_cache: Arc<tokio::sync::Mutex<Option<(Instant, WeatherSnapshot)>>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -335,6 +338,53 @@ async fn get_telemetry(state: State<'_, AppState>) -> Result<TelemetrySnapshot, 
         .await
         .map_err(|e| e.to_string())?;
     *state.telemetry_cache.lock().await = Some((Instant::now(), snap.clone()));
+    Ok(snap)
+}
+
+/// Salva a localização do clima (cidade cadastrada ou IP) e descarta o cache do clima.
+#[tauri::command]
+async fn set_weather_location(
+    state: State<'_, AppState>,
+    mode: WeatherLocationMode,
+    city: String,
+) -> Result<AsmonuxAssisConfig, String> {
+    let city = city.trim().to_string();
+    if city.chars().count() > 100 || city.chars().any(|c| c.is_control()) {
+        return Err("Nome de cidade inválido.".to_string());
+    }
+    if mode == WeatherLocationMode::Cadastro && city.is_empty() {
+        return Err("Digite o nome da cidade para usar a localização cadastrada.".to_string());
+    }
+    let mut cfg = state.config.write().await;
+    cfg.weather_location_mode = mode;
+    cfg.weather_city = city;
+    cfg.save().map_err(|e| e.to_string())?;
+    *state.weather_cache.lock().await = None;
+    Ok(cfg.clone())
+}
+
+/// Clima atual para o botão da caixa rápida. Usa WEATHER_API_KEY e a localização das configurações.
+#[tauri::command]
+async fn get_weather(state: State<'_, AppState>) -> Result<WeatherSnapshot, String> {
+    const WEATHER_TTL: Duration = Duration::from_secs(10 * 60);
+    {
+        let guard = state.weather_cache.lock().await;
+        if let Some((at, snap)) = guard.as_ref() {
+            if at.elapsed() < WEATHER_TTL {
+                return Ok(snap.clone());
+            }
+        }
+    }
+    let api_key = weather::api_key_from_env().ok_or_else(|| {
+        "Clima não configurado: defina a variável de ambiente WEATHER_API_KEY e reinicie o app (veja o README, seção Configurar o clima).".to_string()
+    })?;
+    let query = state.config.read().await.weather_query();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let snap = weather::fetch_current(&client, &api_key, &query).await?;
+    *state.weather_cache.lock().await = Some((Instant::now(), snap.clone()));
     Ok(snap)
 }
 
@@ -1563,7 +1613,7 @@ async fn log_quick_action(
     prompt: String,
     result: String,
 ) -> Result<(), String> {
-    const ACTIONS: [&str; 3] = ["mem", "cpu", "ar"];
+    const ACTIONS: [&str; 4] = ["mem", "cpu", "ar", "clima"];
     if !ACTIONS.contains(&action.as_str()) {
         return Err(format!("Ação rápida desconhecida: {}", action));
     }
@@ -2057,6 +2107,7 @@ pub fn run() {
                 raising_flag: raising_flag.clone(),
                 system_locale,
                 telemetry_cache: Arc::new(tokio::sync::Mutex::new(None)),
+                weather_cache: Arc::new(tokio::sync::Mutex::new(None)),
             });
             if first_run_download {
                 tauri::async_runtime::spawn(run_model_install(app.handle().clone(), true));
@@ -2141,6 +2192,8 @@ pub fn run() {
             get_llm_status,
             set_llm_power_mode,
             get_telemetry,
+            get_weather,
+            set_weather_location,
             send_message,
             execute_web_search,
             collect_page_to_mermaid,

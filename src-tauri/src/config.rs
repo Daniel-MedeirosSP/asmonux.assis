@@ -48,6 +48,20 @@ impl Default for PerformanceProfile {
     }
 }
 
+/// Como o clima descobre a localização: pela cidade cadastrada ou pelo IP da conexão.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum WeatherLocationMode {
+    Ip,
+    Cadastro,
+}
+
+impl Default for WeatherLocationMode {
+    fn default() -> Self {
+        Self::Ip
+    }
+}
+
 /// Parâmetros concretos aplicados ao motor 3D e ao `llama-server` conforme o perfil efetivo.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub struct PerformanceTuning {
@@ -184,6 +198,12 @@ pub struct AsmonuxAssisConfig {
     pub always_on_top: bool,
     #[serde(default)]
     pub performance_profile: PerformanceProfile,
+    /// Localização do clima: `ip` (padrão) ou `cadastro` (usa `weather_city`).
+    #[serde(default)]
+    pub weather_location_mode: WeatherLocationMode,
+    /// Cidade cadastrada pelo usuário na aba Configurações; vazia = sem cidade.
+    #[serde(default)]
+    pub weather_city: String,
 }
 
 impl AsmonuxAssisConfig {
@@ -221,6 +241,17 @@ impl AsmonuxAssisConfig {
             browser_bridge_token: Uuid::new_v4().to_string(),
             always_on_top: false,
             performance_profile: PerformanceProfile::Auto,
+            weather_location_mode: WeatherLocationMode::Ip,
+            weather_city: String::new(),
+        }
+    }
+
+    /// Consulta da WeatherAPI: a cidade cadastrada no modo `cadastro`; caso contrário, o IP.
+    pub fn weather_query(&self) -> String {
+        let city = self.weather_city.trim();
+        match self.weather_location_mode {
+            WeatherLocationMode::Cadastro if !city.is_empty() => city.to_string(),
+            _ => crate::connectors::weather::DEFAULT_WEATHER_QUERY.to_string(),
         }
     }
 
@@ -328,5 +359,44 @@ mod tests {
         custom.stt_binary_path = "/opt/meu-stt".to_string();
         custom.stt_model_path = custom.models_dir.join("ggml-large.bin");
         assert!(!custom.migrate_stt_to_parakeet());
+    }
+}
+
+#[cfg(test)]
+mod weather_location_tests {
+    use super::*;
+
+    fn cfg_with(mode: WeatherLocationMode, city: &str) -> AsmonuxAssisConfig {
+        let mut cfg = AsmonuxAssisConfig::new_with_base_dir(std::env::temp_dir());
+        cfg.weather_location_mode = mode;
+        cfg.weather_city = city.to_string();
+        cfg
+    }
+
+    #[test]
+    fn modo_cadastro_usa_a_cidade_e_ip_ignora_a_cidade() {
+        assert_eq!(cfg_with(WeatherLocationMode::Cadastro, "  Campinas ").weather_query(), "Campinas");
+        assert_eq!(cfg_with(WeatherLocationMode::Ip, "Campinas").weather_query(), "auto:ip");
+    }
+
+    #[test]
+    fn modo_cadastro_sem_cidade_cai_para_o_ip() {
+        assert_eq!(cfg_with(WeatherLocationMode::Cadastro, "   ").weather_query(), "auto:ip");
+    }
+
+    #[test]
+    fn config_antigo_sem_campos_de_clima_carrega_com_padrao() {
+        let json = r#"{
+            "data_dir": "/tmp/a", "logs_dir": "/tmp/a/logs", "models_dir": "/tmp/a/models",
+            "llm_model_path": "/tmp/a/m.gguf", "llm_binary_path": "llama-server", "llm_port": 8080,
+            "llm_power_mode": "auto", "idle_shutdown_secs": 15, "stt_binary_path": "s",
+            "stt_model_path": "/tmp/a/stt", "stt_language": "pt", "tts_binary_path": "piper",
+            "tts_voice_model_path": "/tmp/a/tts", "selected_avatar": "smartbot",
+            "default_search_engines": ["duckduckgo"], "browser_bridge_port": 47891,
+            "browser_bridge_token": "t", "always_on_top": false
+        }"#;
+        let cfg: AsmonuxAssisConfig = serde_json::from_str(json).expect("config antigo válido");
+        assert_eq!(cfg.weather_location_mode, WeatherLocationMode::Ip);
+        assert_eq!(cfg.weather_city, "");
     }
 }

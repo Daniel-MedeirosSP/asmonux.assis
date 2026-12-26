@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatCpu, formatMemory, formatOpenApps, quickResultText } from "./quickStats";
+import { formatCpu, formatMemory, formatOpenApps, formatWeather, quickResultText } from "./quickStats";
 import type { TelemetrySnapshot } from "../types";
 
 const TELEMETRY: TelemetrySnapshot = {
@@ -49,6 +49,29 @@ describe("resultados dos filtros da caixa rápida", () => {
     });
     expect(formatOpenApps(["Finder"]).total.value).toBe("1 app");
     expect(formatOpenApps([]).total.value).toBe("0 apps");
+  });
+
+  it("clima: temperatura com a condição, sensação, umidade e vento; horário no rodapé", () => {
+    expect(
+      formatWeather({
+        location: "Campinas",
+        temp_c: 27.4,
+        feels_like_c: 29.1,
+        humidity: 58.4,
+        wind_kph: 11.5,
+        condition: "Parcialmente nublado",
+        last_updated: "2026-12-26 14:30",
+      })
+    ).toEqual({
+      title: "Clima · Campinas",
+      rows: [
+        { label: "Temperatura", value: "27,4°C", detail: "Parcialmente nublado" },
+        { label: "Sensação térmica", value: "29,1°C" },
+        { label: "Umidade", value: "58%" },
+        { label: "Vento", value: "12 km/h" },
+      ],
+      total: { label: "Atualizado às", value: "14:30" },
+    });
   });
 
   it("texto para o histórico do painel mantém um item por linha e o total", () => {

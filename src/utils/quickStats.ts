@@ -1,4 +1,4 @@
-import type { TelemetrySnapshot } from "../types";
+import type { TelemetrySnapshot, WeatherSnapshot } from "../types";
 
 /** Uma linha do resultado: rótulo à esquerda, valor alinhado à direita e um detalhe discreto opcional. */
 export interface QuickRow {
@@ -49,6 +49,22 @@ export function formatOpenApps(apps: string[]): QuickResult {
     title: "Apps em execução",
     rows: names.map((label) => ({ label })),
     total: { label: "Total", value: `${names.length} ${names.length === 1 ? "app" : "apps"}` },
+  };
+}
+
+const celsius = (n: number) => `${decimal(n)}°C`;
+
+export function formatWeather(w: WeatherSnapshot): QuickResult {
+  const hora = w.last_updated.split(" ")[1] ?? w.last_updated;
+  return {
+    title: `Clima · ${w.location}`,
+    rows: [
+      { label: "Temperatura", value: celsius(w.temp_c), detail: w.condition },
+      { label: "Sensação térmica", value: celsius(w.feels_like_c) },
+      { label: "Umidade", value: `${Math.round(w.humidity)}%` },
+      { label: "Vento", value: `${Math.round(w.wind_kph)} km/h` },
+    ],
+    total: { label: "Atualizado às", value: hora },
   };
 }
 

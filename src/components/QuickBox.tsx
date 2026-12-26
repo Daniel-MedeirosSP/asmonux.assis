@@ -1,13 +1,14 @@
 import React from "react";
-import { AppWindow, Clock, Cpu, Maximize2, MemoryStick, Send, type LucideIcon } from "lucide-react";
+import { AppWindow, Clock, Cpu, Maximize2, MemoryStick, Send, Thermometer, type LucideIcon } from "lucide-react";
 import type { QuickResult } from "../utils/quickStats";
 
-export type QuickAction = "mem" | "cpu" | "ar";
+export type QuickAction = "mem" | "cpu" | "ar" | "clima";
 
 const FILTERS: { id: QuickAction; name: string; Icon: LucideIcon }[] = [
   { id: "mem", name: "Memória", Icon: MemoryStick },
   { id: "cpu", name: "CPU", Icon: Cpu },
   { id: "ar", name: "Aplicativos em execução", Icon: AppWindow },
+  { id: "clima", name: "Clima", Icon: Thermometer },
 ];
 
 interface QuickBoxProps {
