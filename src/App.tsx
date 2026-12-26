@@ -44,6 +44,8 @@ import type {
   LlmStatusSnapshot,
   LogsSnapshot,
   AsmonuxAssisConfig,
+  HardwareProfileSnapshot,
+  PerformanceProfile,
   SystemLocaleInfo,
   TelemetrySnapshot,
   TimerFiredEvent,
@@ -199,7 +201,10 @@ export const App: React.FC = () => {
     always_on_top: false,
     browser_bridge_port: 47891,
     browser_bridge_token: "",
+    performance_profile: "auto",
   });
+  const [hwProfile, setHwProfile] = useState<HardwareProfileSnapshot | null>(null);
+  const [savingProfile, setSavingProfile] = useState(false);
   const [llmStatus, setLlmStatus] = useState<LlmStatusSnapshot>(DEFAULT_LLM_STATUS);
   const [mood, setMood] = useState<AvatarMood>("smile");
   const [messages, setMessages] = useState<ChatMessageItem[]>([
@@ -230,7 +235,7 @@ export const App: React.FC = () => {
   const [importLunchFile, setImportLunchFile] = useState<File | null>(null);
   const [importStatus, setImportStatus] = useState<{ text: string; error?: boolean } | null>(null);
   const [importingAvatar, setImportingAvatar] = useState(false);
-  const [activeTab, setActiveTab] = useState<"chat" | "avatars" | "logs">("chat");
+  const [activeTab, setActiveTab] = useState<"chat" | "avatars" | "settings" | "logs">("chat");
   const [autoSpeak, setAutoSpeak] = useState(false);
   const [recording, setRecording] = useState(false);
   const [pendingSearchQuery, setPendingSearchQuery] = useState<string | null>(null);
@@ -253,6 +258,11 @@ export const App: React.FC = () => {
     // Abre só com o avatar, no canto superior direito da tela.
     applyWindowMode("avatar", { dock: true });
     invoke<AsmonuxAssisConfig>("get_config").then(setConfig).catch(() => {});
+    invoke<HardwareProfileSnapshot>("get_hardware_profile")
+      .then((snap) => {
+        if (snap?.effective_profile) setHwProfile(snap);
+      })
+      .catch(() => {});
     invoke<LlmStatusSnapshot>("get_llm_status").then(setLlmStatus).catch(() => {});
     invoke<SystemLocaleInfo>("get_system_locale")
       .then((info) => {
@@ -536,6 +546,35 @@ export const App: React.FC = () => {
       await handleSelectAvatar(AVATAR_CATALOG[0].id);
     }
   };
+
+  const handleSelectPerformanceProfile = async (profile: PerformanceProfile) => {
+    setSavingProfile(true);
+    setConfig((prev) => ({ ...prev, performance_profile: profile }));
+    try {
+      const updated = await invoke<HardwareProfileSnapshot>("set_performance_profile", { profile });
+      if (updated?.effective_profile) setHwProfile(updated);
+    } catch {
+      // Safe fallback in browser-only tests
+      setHwProfile((prev) =>
+        prev
+          ? {
+              ...prev,
+              configured_profile: profile,
+              effective_profile:
+                profile === "auto" ? (prev.is_low_spec ? "performance" : "balanced") : profile,
+            }
+          : prev
+      );
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const effectiveQualityPreset: PerformanceProfile =
+    hwProfile?.effective_profile ??
+    (config.performance_profile && config.performance_profile !== "auto"
+      ? config.performance_profile
+      : "balanced");
 
   const toggleAlwaysOnTop = async () => {
     const next = !config.always_on_top;
@@ -899,6 +938,7 @@ export const App: React.FC = () => {
             mood={mood}
             activity={activity}
             badge={installBadge(modelInstall) ?? timerBadge}
+            qualityPreset={effectiveQualityPreset}
             label={quickOpen ? "Fechar caixa rápida" : "Abrir assistente"}
             onActivate={quickOpen ? () => switchWidgetMode("avatar") : openQuickBox}
             onCloseAssistant={closeAssistant}
@@ -938,7 +978,13 @@ export const App: React.FC = () => {
       {/* Sem moldura nativa: arrastar o cabeçalho move a janela (botões continuam clicáveis). */}
       <header className="widget-header" data-tauri-drag-region="deep">
         <div className="header-left">
-          <AvatarStage avatarId={config.selected_avatar} mood={mood} activity={activity} compact />
+          <AvatarStage
+            avatarId={config.selected_avatar}
+            mood={mood}
+            activity={activity}
+            qualityPreset={effectiveQualityPreset}
+            compact
+          />
           <div>
             <div className="brand-row">
               <strong>Asmonux.Assis</strong>
@@ -1006,6 +1052,20 @@ export const App: React.FC = () => {
           onClick={() => setActiveTab("avatars")}
         >
           Avatares
+        </button>
+        <button
+          type="button"
+          className={activeTab === "settings" ? "active" : ""}
+          onClick={() => {
+            setActiveTab("settings");
+            invoke<HardwareProfileSnapshot>("get_hardware_profile")
+              .then((snap) => {
+                if (snap?.effective_profile) setHwProfile(snap);
+              })
+              .catch(() => {});
+          }}
+        >
+          Config
         </button>
         <button
           type="button"
@@ -1285,6 +1345,116 @@ export const App: React.FC = () => {
                 )}
               </div>
             ))}
+          </div>
+        </section>
+      )}
+
+      {activeTab === "settings" && (
+        <section className="settings-panel" data-testid="settings-panel">
+          <div className="settings-hw-card">
+            <div className="settings-hw-head">
+              <strong>Desempenho &amp; Qualidade</strong>
+              <span className={`settings-hw-badge ${hwProfile?.is_low_spec ? "low" : "ok"}`}>
+                {hwProfile?.is_low_spec ? "Modo Leve Recomendado" : "Hardware Padrão"}
+              </span>
+            </div>
+            <p className="settings-hw-meta">
+              {hwProfile
+                ? `Detectado: ${(hwProfile.total_ram_mb / 1024).toFixed(1)} GB RAM (${hwProfile.available_ram_mb} MB livres) · ${hwProfile.cpu_cores} núcleos`
+                : "Ajuste o equilíbrio entre leveza (Celeron / 4 GB) e máxima qualidade visual e de IA."}
+            </p>
+          </div>
+
+          <div className="settings-profile-list" role="radiogroup" aria-label="Perfil de performance e qualidade">
+            {(
+              [
+                {
+                  id: "auto" as PerformanceProfile,
+                  title: "Automático (Recomendado)",
+                  badge:
+                    hwProfile?.configured_profile === "auto"
+                      ? `Ativo: ${hwProfile.effective_profile === "performance" ? "Performance" : "Equilibrado"}`
+                      : "Adaptativo",
+                  desc: "Detecta Celeron / ≤ 4 GB RAM e ativa o modo Performance automaticamente.",
+                },
+                {
+                  id: "performance" as PerformanceProfile,
+                  title: "⚡ Performance (Celeron / 4 GB)",
+                  badge: "Mínimo consumo",
+                  desc: "3D a 18 FPS sem anti-aliasing (1x DPR), IA com contexto 1024, dorme em 8 s e proteção Anti-OOM.",
+                },
+                {
+                  id: "balanced" as PerformanceProfile,
+                  title: "⚖️ Equilibrado",
+                  badge: "Padrão",
+                  desc: "3D PBR suave a 30 FPS (1.35x DPR), IA com contexto 2048 e desligamento em 15 s.",
+                },
+                {
+                  id: "quality" as PerformanceProfile,
+                  title: "✨ Qualidade Máxima",
+                  badge: "60 FPS + IA 4K",
+                  desc: "3D ultra-nítido a 60 FPS (2x Retina + PBR completo) e IA com contexto 4096 (dorme em 45 s).",
+                },
+              ] as const
+            ).map((opt) => {
+              const selected = (config.performance_profile ?? "auto") === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  disabled={savingProfile}
+                  className={`settings-profile-card ${selected ? "selected" : ""}`}
+                  data-testid={`profile-opt-${opt.id}`}
+                  onClick={() => handleSelectPerformanceProfile(opt.id)}
+                >
+                  <div className="settings-profile-top">
+                    <strong>{opt.title}</strong>
+                    <span className="settings-profile-pill">{opt.badge}</span>
+                  </div>
+                  <small>{opt.desc}</small>
+                </button>
+              );
+            })}
+          </div>
+
+          {hwProfile && (
+            <div className="settings-specs-grid">
+              <div>
+                <span>FPS 3D (foco / fundo)</span>
+                <strong>
+                  {hwProfile.tuning.render_focused_fps} / {hwProfile.tuning.render_background_fps} FPS
+                </strong>
+              </div>
+              <div>
+                <span>Anti-Aliasing / PBR</span>
+                <strong>
+                  {hwProfile.tuning.render_antialias ? "Ligado" : "Leve (Off)"} · {hwProfile.tuning.render_max_dpr}x
+                </strong>
+              </div>
+              <div>
+                <span>Contexto IA / Batch</span>
+                <strong>
+                  {hwProfile.tuning.llm_ctx} tok · b={hwProfile.tuning.llm_batch}
+                </strong>
+              </div>
+              <div>
+                <span>IA dorme após</span>
+                <strong>{hwProfile.tuning.llm_idle_shutdown_secs} s (0 MB idle)</strong>
+              </div>
+            </div>
+          )}
+
+          <div className="settings-toggles">
+            <label className="settings-toggle-row">
+              <span>Manter assistente sempre no topo das janelas</span>
+              <input
+                type="checkbox"
+                checked={config.always_on_top}
+                onChange={toggleAlwaysOnTop}
+              />
+            </label>
           </div>
         </section>
       )}

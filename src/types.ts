@@ -133,10 +133,38 @@ export interface TimerFiredEvent {
   message: string;
 }
 
+export type PerformanceProfile = "auto" | "performance" | "balanced" | "quality";
+
+export interface PerformanceTuning {
+  llm_ctx: number;
+  llm_batch: number;
+  llm_ubatch: number;
+  llm_gpu_layers: number;
+  llm_no_warmup: boolean;
+  llm_idle_shutdown_secs: number;
+  min_free_ram_mb: number;
+  render_antialias: boolean;
+  render_max_dpr: number;
+  render_use_pmrem: boolean;
+  render_focused_fps: number;
+  render_background_fps: number;
+}
+
+export interface HardwareProfileSnapshot {
+  total_ram_mb: number;
+  available_ram_mb: number;
+  cpu_cores: number;
+  is_low_spec: boolean;
+  configured_profile: PerformanceProfile;
+  effective_profile: PerformanceProfile;
+  tuning: PerformanceTuning;
+}
+
 export interface AsmonuxAssisConfig {
   selected_avatar: string;
   llm_power_mode: LlmPowerMode;
   always_on_top: boolean;
   browser_bridge_port: number;
   browser_bridge_token: string;
+  performance_profile?: PerformanceProfile;
 }

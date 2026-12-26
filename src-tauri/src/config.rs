@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
+use sysinfo::System;
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -31,6 +32,136 @@ impl Default for LlmPowerMode {
     }
 }
 
+/// Perfil de equilíbrio entre performance (Celeron / 4 GB RAM) e qualidade visual/IA.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PerformanceProfile {
+    Auto,
+    Performance,
+    Balanced,
+    Quality,
+}
+
+impl Default for PerformanceProfile {
+    fn default() -> Self {
+        Self::Auto
+    }
+}
+
+/// Parâmetros concretos aplicados ao motor 3D e ao `llama-server` conforme o perfil efetivo.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct PerformanceTuning {
+    pub llm_ctx: u32,
+    pub llm_batch: u32,
+    pub llm_ubatch: u32,
+    pub llm_gpu_layers: i32,
+    pub llm_no_warmup: bool,
+    pub llm_idle_shutdown_secs: u64,
+    pub min_free_ram_mb: u64,
+    pub render_antialias: bool,
+    pub render_max_dpr: f32,
+    pub render_use_pmrem: bool,
+    pub render_focused_fps: u32,
+    pub render_background_fps: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct HardwareProfileSnapshot {
+    pub total_ram_mb: u64,
+    pub available_ram_mb: u64,
+    pub cpu_cores: usize,
+    pub is_low_spec: bool,
+    pub configured_profile: PerformanceProfile,
+    pub effective_profile: PerformanceProfile,
+    pub tuning: PerformanceTuning,
+}
+
+pub fn resolve_effective_profile(
+    configured: PerformanceProfile,
+    total_ram_mb: u64,
+    cpu_cores: usize,
+) -> PerformanceProfile {
+    let is_low_spec = (total_ram_mb > 0 && total_ram_mb <= 5120) || cpu_cores <= 2;
+    match configured {
+        PerformanceProfile::Auto => {
+            if is_low_spec {
+                PerformanceProfile::Performance
+            } else {
+                PerformanceProfile::Balanced
+            }
+        }
+        explicit => explicit,
+    }
+}
+
+pub fn tuning_for_profile(effective: PerformanceProfile) -> PerformanceTuning {
+    match effective {
+        PerformanceProfile::Performance => PerformanceTuning {
+            llm_ctx: 1024,
+            llm_batch: 128,
+            llm_ubatch: 128,
+            llm_gpu_layers: 0,
+            llm_no_warmup: true,
+            llm_idle_shutdown_secs: 8,
+            min_free_ram_mb: 420,
+            render_antialias: false,
+            render_max_dpr: 1.0,
+            render_use_pmrem: false,
+            render_focused_fps: 18,
+            render_background_fps: 5,
+        },
+        PerformanceProfile::Quality => PerformanceTuning {
+            llm_ctx: 4096,
+            llm_batch: 512,
+            llm_ubatch: 512,
+            llm_gpu_layers: 99,
+            llm_no_warmup: false,
+            llm_idle_shutdown_secs: 45,
+            min_free_ram_mb: 250,
+            render_antialias: true,
+            render_max_dpr: 2.0,
+            render_use_pmrem: true,
+            render_focused_fps: 60,
+            render_background_fps: 15,
+        },
+        PerformanceProfile::Auto | PerformanceProfile::Balanced => PerformanceTuning {
+            llm_ctx: 2048,
+            llm_batch: 256,
+            llm_ubatch: 256,
+            llm_gpu_layers: 99,
+            llm_no_warmup: false,
+            llm_idle_shutdown_secs: 15,
+            min_free_ram_mb: 350,
+            render_antialias: true,
+            render_max_dpr: 1.35,
+            render_use_pmrem: true,
+            render_focused_fps: 30,
+            render_background_fps: 10,
+        },
+    }
+}
+
+pub fn detect_hardware_profile(configured: PerformanceProfile) -> HardwareProfileSnapshot {
+    let mut sys = System::new();
+    sys.refresh_memory();
+    let total_ram_mb = sys.total_memory() / (1024 * 1024);
+    let available_ram_mb = sys.available_memory() / (1024 * 1024);
+    let cpu_cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(2);
+    let is_low_spec = (total_ram_mb > 0 && total_ram_mb <= 5120) || cpu_cores <= 2;
+    let effective_profile = resolve_effective_profile(configured, total_ram_mb, cpu_cores);
+    HardwareProfileSnapshot {
+        total_ram_mb,
+        available_ram_mb,
+        cpu_cores,
+        is_low_spec,
+        configured_profile: configured,
+        effective_profile,
+        tuning: tuning_for_profile(effective_profile),
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AsmonuxAssisConfig {
     pub data_dir: PathBuf,
@@ -51,6 +182,8 @@ pub struct AsmonuxAssisConfig {
     pub browser_bridge_port: u16,
     pub browser_bridge_token: String,
     pub always_on_top: bool,
+    #[serde(default)]
+    pub performance_profile: PerformanceProfile,
 }
 
 impl AsmonuxAssisConfig {
@@ -87,6 +220,7 @@ impl AsmonuxAssisConfig {
             browser_bridge_port: 47891,
             browser_bridge_token: Uuid::new_v4().to_string(),
             always_on_top: false,
+            performance_profile: PerformanceProfile::Auto,
         }
     }
 
@@ -158,6 +292,28 @@ mod tests {
         let mut cfg = AsmonuxAssisConfig::new_with_base_dir(dir.path());
         assert_eq!(cfg.stt_binary_path, "sherpa-onnx-offline");
         assert_eq!(cfg.stt_model_path, dir.path().join("models").join(DEFAULT_STT_MODEL_DIR));
+        assert_eq!(cfg.performance_profile, PerformanceProfile::Auto);
+
+        // Celeron 4 GB / 2 cores -> Auto escolhe Performance automaticamente
+        assert_eq!(
+            resolve_effective_profile(PerformanceProfile::Auto, 4096, 2),
+            PerformanceProfile::Performance
+        );
+        // Máquina intermediária/forte -> Auto escolhe Balanced
+        assert_eq!(
+            resolve_effective_profile(PerformanceProfile::Auto, 16384, 8),
+            PerformanceProfile::Balanced
+        );
+        // Escolha explícita do usuário sempre prevalece
+        assert_eq!(
+            resolve_effective_profile(PerformanceProfile::Quality, 4096, 2),
+            PerformanceProfile::Quality
+        );
+        let perf_t = tuning_for_profile(PerformanceProfile::Performance);
+        let qual_t = tuning_for_profile(PerformanceProfile::Quality);
+        assert!(perf_t.llm_ctx < qual_t.llm_ctx);
+        assert!(!perf_t.render_antialias && qual_t.render_antialias);
+        assert!(perf_t.render_focused_fps < qual_t.render_focused_fps);
         assert!(!cfg.migrate_stt_to_parakeet(), "config nova não muda");
 
         cfg.stt_binary_path = "whisper-cli".to_string();

@@ -15,7 +15,10 @@ pub mod voice;
 
 use avatar::{evaluate_mood, parse_llm_mood_tag, AvatarMood, MoodContext};
 use chrono::Utc;
-use config::{LlmPowerMode, AsmonuxAssisConfig};
+use config::{
+    detect_hardware_profile, AsmonuxAssisConfig, HardwareProfileSnapshot, LlmPowerMode,
+    PerformanceProfile,
+};
 use connectors::app_catalog::{installed_apps, open_bare_app_query, open_default_browser, InstalledApp};
 use connectors::apps::{collect_telemetry, open_target, open_url_in_browser, TelemetrySnapshot};
 use connectors::asmonux::{
@@ -254,6 +257,32 @@ async fn set_always_on_top(
         win.set_always_on_top(enabled).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+#[tauri::command]
+async fn get_hardware_profile(
+    state: State<'_, AppState>,
+) -> Result<HardwareProfileSnapshot, String> {
+    let configured = state.config.read().await.performance_profile;
+    Ok(detect_hardware_profile(configured))
+}
+
+#[tauri::command]
+async fn set_performance_profile(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    profile: PerformanceProfile,
+) -> Result<HardwareProfileSnapshot, String> {
+    let hw = detect_hardware_profile(profile);
+    {
+        let mut cfg = state.config.write().await;
+        cfg.performance_profile = profile;
+        cfg.idle_shutdown_secs = hw.tuning.llm_idle_shutdown_secs;
+        cfg.save().map_err(|e| e.to_string())?;
+    }
+    state.llm.set_performance_profile(profile).await;
+    let _ = app.emit("llm-status-changed", &state.llm.status().await);
+    Ok(hw)
 }
 
 #[tauri::command]
@@ -2107,6 +2136,8 @@ pub fn run() {
             get_config,
             set_selected_avatar,
             set_always_on_top,
+            get_hardware_profile,
+            set_performance_profile,
             get_llm_status,
             set_llm_power_mode,
             get_telemetry,

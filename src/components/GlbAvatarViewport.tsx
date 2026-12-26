@@ -3,7 +3,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import type { Model3DAvatarDefinition } from "../avatars/catalog";
-import type { Activity, AvatarMood } from "../types";
+import type { Activity, AvatarMood, PerformanceProfile } from "../types";
 
 type ClipRole = "walk" | "run" | "shoot" | "idle" | "thinking" | "talking" | "alert";
 
@@ -102,11 +102,13 @@ interface GlbAvatarViewportProps {
   size: number;
   /** Permite arrastar para girar em 360° (usado no preview da aba Avatares, nunca no widget flutuante). */
   interactive?: boolean;
+  /** Perfil de renderização 3D: performance (Celeron/4 GB), balanced (padrão) ou quality (60 FPS + Retina). */
+  qualityPreset?: PerformanceProfile;
 }
 
 /**
  * Renderizador WebGL PBR 3D em tempo real (Three.js + RoomEnvironment + ACESFilmic)
- * com fundo transparente e giro/locomoção 3D real (sem nenhum flip 2D).
+ * com fundo transparente, giro/locomoção 3D real e ajuste automático Performance vs Qualidade.
  */
 export const GlbAvatarViewport: React.FC<GlbAvatarViewportProps> = ({
   avatar,
@@ -114,6 +116,7 @@ export const GlbAvatarViewport: React.FC<GlbAvatarViewportProps> = ({
   activity,
   size,
   interactive = false,
+  qualityPreset = "balanced",
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
@@ -142,13 +145,19 @@ export const GlbAvatarViewport: React.FC<GlbAvatarViewportProps> = ({
     const canvas = canvasRef.current;
     if (!canvas) return;
 
+    const isPerf = qualityPreset === "performance";
+    const isQuality = qualityPreset === "quality";
+    const maxDpr = isPerf ? 1.0 : isQuality ? 2.0 : 1.35;
+    const focusedMinMs = isPerf ? 55 : isQuality ? 16 : 33; // ~18 FPS / 60 FPS / 30 FPS
+    const bgDelayMs = isPerf ? 200 : isQuality ? 66 : 95; // ~5 FPS / 15 FPS / 10 FPS
+
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
         canvas,
-        antialias: true,
+        antialias: !isPerf,
         alpha: true,
-        powerPreference: "low-power",
+        powerPreference: isQuality ? "high-performance" : "low-power",
       });
     } catch {
       setFallback(true);
@@ -162,8 +171,8 @@ export const GlbAvatarViewport: React.FC<GlbAvatarViewportProps> = ({
 
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.18;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.toneMappingExposure = isPerf ? 1.24 : 1.18;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     renderer.setSize(size, size, false);
 
     const baseCamY = avatar.cameraY ?? 0.98;
@@ -175,14 +184,19 @@ export const GlbAvatarViewport: React.FC<GlbAvatarViewportProps> = ({
     camera.position.set(0, baseCamY, baseCamZ);
     camera.lookAt(0, baseLookY, 0);
 
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const envScene = new RoomEnvironment();
-    const envRT = pmrem.fromScene(envScene, 0.04);
-    scene.environment = envRT.texture;
-    if ("environmentIntensity" in scene) {
-      (scene as THREE.Scene & { environmentIntensity: number }).environmentIntensity = 0.72;
+    // No modo Performance (Celeron / 4 GB), pula PMREMGenerator pesado para economizar ~25 MB de VRAM/RAM.
+    let pmrem: THREE.PMREMGenerator | null = null;
+    let envRT: THREE.WebGLRenderTarget | null = null;
+    if (!isPerf) {
+      pmrem = new THREE.PMREMGenerator(renderer);
+      const envScene = new RoomEnvironment();
+      envRT = pmrem.fromScene(envScene, 0.04);
+      scene.environment = envRT.texture;
+      if ("environmentIntensity" in scene) {
+        (scene as THREE.Scene & { environmentIntensity: number }).environmentIntensity = isQuality ? 0.85 : 0.72;
+      }
+      envScene.dispose();
     }
-    envScene.dispose();
 
     // Iluminação 3D PBR de estúdio (3 pontos + contraluz na cor do personagem + clarão dinâmico)
     scene.add(new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 0.78));
@@ -345,12 +359,12 @@ export const GlbAvatarViewport: React.FC<GlbAvatarViewportProps> = ({
       if (focused) {
         rafId = window.requestAnimationFrame(tick);
       } else {
-        // Em segundo plano: evita acordar o compositor 60x/s — acorda apenas ~12x/s!
+        // Em segundo plano: intervalo adaptativo (~5 FPS em Performance, ~10 FPS Equilibrado, ~15 FPS Qualidade).
         bgTimeoutId = window.setTimeout(() => {
           if (!disposed && !document.hidden) {
             rafId = window.requestAnimationFrame(tick);
           }
-        }, 85);
+        }, bgDelayMs);
       }
     };
 
@@ -384,8 +398,8 @@ export const GlbAvatarViewport: React.FC<GlbAvatarViewportProps> = ({
     const tick = (now: number) => {
       if (disposed || document.hidden) return;
 
-      // Em foco: limita a 30 FPS para fluidez com metade do gasto de GPU/CPU.
-      if (focused && lastRenderMs > 0 && now - lastRenderMs < 33) {
+      // Em foco: limita FPS conforme o perfil selecionado (18 / 30 / 60 FPS).
+      if (focused && lastRenderMs > 0 && now - lastRenderMs < focusedMinMs) {
         rafId = window.requestAnimationFrame(tick);
         return;
       }
@@ -482,12 +496,12 @@ export const GlbAvatarViewport: React.FC<GlbAvatarViewportProps> = ({
       window.cancelAnimationFrame(rafId);
       if (mixer) mixer.stopAllAction();
       disposeSceneObject(model);
-      envRT.dispose();
-      pmrem.dispose();
+      if (envRT) envRT.dispose();
+      if (pmrem) pmrem.dispose();
       rendererRef.current = null;
       renderer.dispose();
     };
-  }, [avatar.modelUrl, avatar.primaryColor, avatar.cameraY, avatar.cameraZ, avatar.lookAtY]);
+  }, [avatar.modelUrl, avatar.primaryColor, avatar.cameraY, avatar.cameraZ, avatar.lookAtY, qualityPreset]);
 
   if (fallback) {
     if (avatar.thumbUrl) {

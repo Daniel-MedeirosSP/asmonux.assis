@@ -379,4 +379,71 @@ describe("Asmonux.Assis Widget UI", () => {
       });
     });
   });
+
+  it("allows switching between Performance and Quality profiles in the Config tab", async () => {
+    const base = mockInvoke.getMockImplementation()!;
+    mockInvoke.mockImplementation((cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "get_hardware_profile") {
+        return Promise.resolve({
+          total_ram_mb: 4096,
+          available_ram_mb: 1800,
+          cpu_cores: 2,
+          is_low_spec: true,
+          configured_profile: "auto",
+          effective_profile: "performance",
+          tuning: {
+            llm_ctx: 1024,
+            llm_batch: 128,
+            llm_ubatch: 128,
+            llm_gpu_layers: 0,
+            llm_no_warmup: true,
+            llm_idle_shutdown_secs: 8,
+            min_free_ram_mb: 420,
+            render_antialias: false,
+            render_max_dpr: 1.0,
+            render_use_pmrem: false,
+            render_focused_fps: 18,
+            render_background_fps: 5,
+          },
+        });
+      }
+      if (cmd === "set_performance_profile") {
+        return Promise.resolve({
+          total_ram_mb: 4096,
+          available_ram_mb: 1800,
+          cpu_cores: 2,
+          is_low_spec: true,
+          configured_profile: args?.profile,
+          effective_profile: args?.profile,
+          tuning: {
+            llm_ctx: args?.profile === "quality" ? 4096 : 1024,
+            llm_batch: args?.profile === "quality" ? 512 : 128,
+            llm_ubatch: args?.profile === "quality" ? 512 : 128,
+            llm_gpu_layers: args?.profile === "quality" ? 99 : 0,
+            llm_no_warmup: args?.profile !== "quality",
+            llm_idle_shutdown_secs: args?.profile === "quality" ? 45 : 8,
+            min_free_ram_mb: 420,
+            render_antialias: args?.profile === "quality",
+            render_max_dpr: args?.profile === "quality" ? 2.0 : 1.0,
+            render_use_pmrem: args?.profile === "quality",
+            render_focused_fps: args?.profile === "quality" ? 60 : 18,
+            render_background_fps: args?.profile === "quality" ? 15 : 5,
+          },
+        });
+      }
+      return base(cmd, args);
+    });
+
+    render(<App />);
+    await openPanel();
+    fireEvent.click(screen.getByRole("button", { name: "Config" }));
+    expect(await screen.findByTestId("settings-panel")).toBeInTheDocument();
+    expect(screen.getByText(/Modo Leve Recomendado/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("profile-opt-quality"));
+    await waitFor(() => {
+      expect(mockInvoke).toHaveBeenCalledWith("set_performance_profile", { profile: "quality" });
+      expect(screen.getByText(/60 \/ 15 FPS/i)).toBeInTheDocument();
+    });
+  });
 });

@@ -1,7 +1,7 @@
 import React, { useRef } from "react";
 import { X } from "lucide-react";
 import { AvatarStage } from "./AvatarStage";
-import type { Activity, AvatarMood } from "../types";
+import type { Activity, AvatarMood, PerformanceProfile } from "../types";
 import { FLOATING_AVATAR_PX, startWindowDrag, WINDOW_SIZES } from "../utils/widgetWindow";
 
 interface FloatingAvatarProps {
@@ -14,6 +14,7 @@ interface FloatingAvatarProps {
   onActivate: () => void;
   /** Botão "×" no canto do avatar; sem ele o botão não aparece. */
   onCloseAssistant?: () => void;
+  qualityPreset?: PerformanceProfile;
   label?: string;
 }
 
@@ -34,6 +35,7 @@ export const FloatingAvatar: React.FC<FloatingAvatarProps> = ({
   badge,
   onActivate,
   onCloseAssistant,
+  qualityPreset = "balanced",
   label = "Abrir assistente",
 }) => {
   const pressRef = useRef<PressState | null>(null);
@@ -92,6 +94,7 @@ export const FloatingAvatar: React.FC<FloatingAvatarProps> = ({
         activity={activity}
         compact
         size={FLOATING_AVATAR_PX}
+        qualityPreset={qualityPreset}
       />
       {badge && (
         <span className="floating-badge" aria-live="polite">

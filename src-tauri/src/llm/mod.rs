@@ -1,6 +1,9 @@
 pub mod typed_action;
 
-use crate::config::{LlmPowerMode, AsmonuxAssisConfig, MAX_LLM_MODEL_BYTES};
+use crate::config::{
+    detect_hardware_profile, tuning_for_profile, AsmonuxAssisConfig, LlmPowerMode,
+    PerformanceProfile, MAX_LLM_MODEL_BYTES,
+};
 use crate::llm::typed_action::{parse_typed_action, typed_action_json_schema, TypedLlmAction};
 use crate::runtime::resolve_binary;
 use reqwest::Client;
@@ -24,6 +27,8 @@ pub enum LlmError {
     ModelExceedsBudget { actual_bytes: u64, max_bytes: u64 },
     #[error("Falha ao iniciar llama-server: {0}")]
     SpawnFailed(String),
+    #[error("Memória RAM disponível muito baixa ({available_mb} MB livres; mínimo {required_mb} MB para abrir a IA local sem travar o sistema). Ações rápidas (apps, sites, alarmes, documentos, agenda e contas) continuam funcionando normalmente.")]
+    LowMemory { available_mb: u64, required_mb: u64 },
     #[error("Timeout aguardando llama-server ficar pronto dentro de {0}ms")]
     StartupTimeout(u64),
     #[error("Erro HTTP na chamada LLM: {0}")]
@@ -81,6 +86,7 @@ struct ChatChoice {
 
 struct LlmInner {
     power_mode: LlmPowerMode,
+    performance_profile: PerformanceProfile,
     runtime_state: LlmRuntimeState,
     child: Option<Child>,
     last_used: Instant,
@@ -119,8 +125,11 @@ impl LlmLifecycleManager {
             }
         };
 
+        let hw = detect_hardware_profile(cfg.performance_profile);
+        let initial_idle_secs = hw.tuning.llm_idle_shutdown_secs;
         let inner = Arc::new(Mutex::new(LlmInner {
             power_mode: cfg.llm_power_mode,
+            performance_profile: cfg.performance_profile,
             runtime_state: initial_state,
             child: None,
             last_used: Instant::now(),
@@ -128,7 +137,7 @@ impl LlmLifecycleManager {
             model_path: cfg.llm_model_path.clone(),
             binary_path: cfg.llm_binary_path.clone(),
             port: cfg.llm_port,
-            idle_shutdown_secs: cfg.idle_shutdown_secs,
+            idle_shutdown_secs: initial_idle_secs,
             model_size_bytes,
         }));
 
@@ -207,6 +216,27 @@ impl LlmLifecycleManager {
         }
     }
 
+    /// Atualiza o perfil de performance/qualidade ao vivo: ajusta contexto, batch, GPU e tempo de inatividade.
+    pub async fn set_performance_profile(&self, profile: PerformanceProfile) {
+        let hw = detect_hardware_profile(profile);
+        let mut guard = self.inner.lock().await;
+        let changed = guard.performance_profile != profile;
+        guard.performance_profile = profile;
+        guard.idle_shutdown_secs = hw.tuning.llm_idle_shutdown_secs;
+        if changed && guard.child.is_some() {
+            if let Some(mut child) = guard.child.take() {
+                let _ = child.kill().await;
+            }
+            if guard.power_mode != LlmPowerMode::Off {
+                guard.runtime_state = if guard.model_path.exists() {
+                    LlmRuntimeState::Sleeping
+                } else {
+                    LlmRuntimeState::MissingModel
+                };
+            }
+        }
+    }
+
     pub async fn set_power_mode(&self, mode: LlmPowerMode) -> Result<LlmStatusSnapshot, LlmError> {
         {
             let mut guard = self.inner.lock().await;
@@ -233,7 +263,7 @@ impl LlmLifecycleManager {
 
     /// Starts `llama-server` on demand if `power_mode` is `Auto` or `On`.
     pub async fn ensure_ready(&self) -> Result<(), LlmError> {
-        let (binary, model_path, port) = {
+        let (binary, model_path, port, configured_profile) = {
             let mut guard = self.inner.lock().await;
             if guard.power_mode == LlmPowerMode::Off {
                 return Err(LlmError::PoweredOff);
@@ -254,15 +284,29 @@ impl LlmLifecycleManager {
                 guard.binary_path.clone(),
                 guard.model_path.clone(),
                 guard.port,
+                guard.performance_profile,
             )
         };
 
+        let hw = detect_hardware_profile(configured_profile);
+        let tuning = tuning_for_profile(hw.effective_profile);
+        // Proteção Anti-OOM em máquinas de 4 GB RAM: evita congelar o sistema se a memória livre estiver crítica.
+        if hw.total_ram_mb > 0 && hw.total_ram_mb <= 5120 && hw.available_ram_mb > 0 && hw.available_ram_mb < tuning.min_free_ram_mb {
+            let mut guard = self.inner.lock().await;
+            guard.runtime_state = LlmRuntimeState::Sleeping;
+            return Err(LlmError::LowMemory {
+                available_mb: hw.available_ram_mb,
+                required_mb: tuning.min_free_ram_mb,
+            });
+        }
+
         let boot_start = Instant::now();
-        let cpu_threads = (std::thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(4)
-            / 2)
-            .clamp(2, 8);
+        let max_threads = match hw.effective_profile {
+            PerformanceProfile::Performance => 4,
+            PerformanceProfile::Quality => 8,
+            _ => 6,
+        };
+        let cpu_threads = (hw.cpu_cores / 2).clamp(1, max_threads);
         let mut cmd = Command::new(resolve_binary(&binary));
         cmd.arg("-m")
             .arg(&model_path)
@@ -270,18 +314,16 @@ impl LlmLifecycleManager {
             .arg("127.0.0.1")
             .arg("--port")
             .arg(port.to_string())
-            // Contexto enxuto (2048) + KV cache q8_0 + Flash Attention + threads físicas:
-            // metade da RAM de KV cache e até 40% mais rápido em CPU.
             .arg("-c")
-            .arg("2048")
+            .arg(tuning.llm_ctx.to_string())
             .arg("-t")
             .arg(cpu_threads.to_string())
             .arg("--parallel")
             .arg("1")
             .arg("-b")
-            .arg("512")
+            .arg(tuning.llm_batch.to_string())
             .arg("-ub")
-            .arg("256")
+            .arg(tuning.llm_ubatch.to_string())
             .arg("-fa")
             .arg("auto")
             .arg("-ctk")
@@ -289,12 +331,15 @@ impl LlmLifecycleManager {
             .arg("-ctv")
             .arg("q8_0")
             .arg("--n-gpu-layers")
-            .arg("99")
+            .arg(tuning.llm_gpu_layers.to_string())
             // Modelos com "raciocínio" (Qwen3, Granite...) gastariam os 240 tokens pensando:
             // respostas 3-4x mais lentas e às vezes vazias. Sem efeito nos demais.
             .arg("--reasoning-budget")
-            .arg("0")
-            .stdout(Stdio::null())
+            .arg("0");
+        if tuning.llm_no_warmup {
+            cmd.arg("--no-warmup");
+        }
+        cmd.stdout(Stdio::null())
             .stderr(Stdio::null())
             .kill_on_drop(true);
 

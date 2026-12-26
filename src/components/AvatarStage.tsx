@@ -7,7 +7,7 @@ import {
   type SpriteFrames,
   type VectorAvatarDefinition,
 } from "../avatars/catalog";
-import type { Activity, AvatarMood } from "../types";
+import type { Activity, AvatarMood, PerformanceProfile } from "../types";
 import { ACTIVITY_LABELS } from "../utils/dailyRoutine";
 import { GlbAvatarViewport } from "./GlbAvatarViewport";
 
@@ -124,6 +124,8 @@ interface AvatarStageProps {
   staticThumb?: boolean;
   /** Permite arrastar para girar modelos 3D em 360° no preview. */
   interactive3d?: boolean;
+  /** Perfil de renderização 3D (performance / balanced / quality). */
+  qualityPreset?: PerformanceProfile;
   onClick?: () => void;
 }
 
@@ -150,6 +152,7 @@ export const AvatarStage: React.FC<AvatarStageProps> = ({
   activity,
   staticThumb = false,
   interactive3d = false,
+  qualityPreset = "balanced",
   onClick,
 }) => {
   const avatar = findAvatar(avatarId);
@@ -225,6 +228,7 @@ export const AvatarStage: React.FC<AvatarStageProps> = ({
               activity={shown}
               size={size}
               interactive={interactive3d}
+              qualityPreset={qualityPreset}
             />
           )
         ) : routine ? (
