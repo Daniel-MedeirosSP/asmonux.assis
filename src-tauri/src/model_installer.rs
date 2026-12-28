@@ -45,7 +45,7 @@ pub const LLM_MODEL: ModelSpec = ModelSpec {
     license: "Apache-2.0",
     files: &[ModelFile {
         file_name: "asmonux-assis-typed-q4_k_m.gguf",
-        url: "https://github.com/Daniel-MedeirosSP/asmonux.assis/releases/download/v0.1.0/asmonux-assis-typed-q4_k_m.gguf",
+        url: "https://huggingface.co/daniel-medeirossp/asmonux-assis-slm-q4_k_m/resolve/00341bbca29624b6e912426ec3429e4ee928b400/asmonux-assis-typed-q4_k_m.gguf",
         size_bytes: 986_054_784,
         sha256: "06459c3b1c4a14e10ce5da172b7e8d887f994154e24f00195eeb9fe5cbcb06eb",
     }],
