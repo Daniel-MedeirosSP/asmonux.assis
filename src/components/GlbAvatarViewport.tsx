@@ -2,10 +2,10 @@ import React, { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import type { Model3DAvatarDefinition } from "../avatars/catalog";
+import type { AvatarClipRole, Model3DAvatarDefinition } from "../avatars/catalog";
 import type { Activity, AvatarMood, PerformanceProfile } from "../types";
 
-type ClipRole = "walk" | "run" | "shoot" | "idle" | "thinking" | "talking" | "alert";
+type ClipRole = AvatarClipRole;
 
 const CLIP_PATTERNS: Record<ClipRole, RegExp[]> = {
   walk: [/walk/i, /andar/i, /march/i, /stride/i],
@@ -17,7 +17,11 @@ const CLIP_PATTERNS: Record<ClipRole, RegExp[]> = {
   alert: [/alert/i, /attack/i, /combat/i, /ready/i, /fight/i],
 };
 
-function resolveDesiredRole(mood: AvatarMood, activity?: Activity | null): ClipRole {
+function resolveDesiredRole(
+  mood: AvatarMood,
+  activity?: Activity | null,
+  stayUpright?: boolean
+): ClipRole {
   if (activity === "lunch" || activity === "fight" || activity === "dragon_ball") return "shoot";
   if (activity === "working" || activity === "kick") return "run";
   if (activity === "chi") return "alert";
@@ -28,8 +32,8 @@ function resolveDesiredRole(mood: AvatarMood, activity?: Activity | null): ClipR
   if (mood === "angry" || mood === "migraine") return "alert";
   if (mood === "listening") return "idle";
   if (mood === "cry" || mood === "flu" || mood === "nauseous") return "thinking";
-  // Em descanso (idle / smile), permanece andando em 3D!
-  return "walk";
+  // Modelos configurados como "float" ou "roll" ficam em pé/rodando suavemente em vez de marchar.
+  return stayUpright ? "idle" : "walk";
 }
 
 function lerpAngle(a: number, b: number, alpha: number): number {
@@ -120,7 +124,9 @@ export const GlbAvatarViewport: React.FC<GlbAvatarViewportProps> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
-  const roleRef = useRef<ClipRole>(resolveDesiredRole(mood, activity));
+  const stayUpright = avatar.motionStyle === "float";
+  const isRolled = avatar.motionStyle === "roll";
+  const roleRef = useRef<ClipRole>(resolveDesiredRole(mood, activity, stayUpright));
   const userOrbitRef = useRef(0);
   const dragRef = useRef<{ active: boolean; startX: number; startOrbit: number }>({
     active: false,
@@ -129,7 +135,7 @@ export const GlbAvatarViewport: React.FC<GlbAvatarViewportProps> = ({
   });
   const [fallback, setFallback] = useState(false);
 
-  roleRef.current = resolveDesiredRole(mood, activity);
+  roleRef.current = resolveDesiredRole(mood, activity, stayUpright);
 
   // Redimensionamento leve sem destruir contexto WebGL nem recarregar o .glb!
   useEffect(() => {
@@ -235,6 +241,11 @@ export const GlbAvatarViewport: React.FC<GlbAvatarViewportProps> = ({
     let appliedRole: ClipRole | null = null;
     let baseY = 0;
 
+    // Partes móveis procedurais detectadas por nome (asas, rabos/caudas e rodas)
+    const wingNodes: Array<{ obj: THREE.Object3D; baseRotZ: number; side: number }> = [];
+    const tailNodes: Array<{ obj: THREE.Object3D; baseRotY: number; baseRotZ: number }> = [];
+    const wheelNodes: Array<{ obj: THREE.Object3D }> = [];
+
     // Locomoção 3D real: marcha longa em uma direção (~12s) antes de virar suavemente em 3D para o outro lado!
     let posX = 0;
     let posZ = 0;
@@ -273,6 +284,21 @@ export const GlbAvatarViewport: React.FC<GlbAvatarViewportProps> = ({
         }
         const root = gltf.scene;
         root.traverse((node) => {
+          const nodeName = (node.name || "").toLowerCase();
+          if (/wheel|roda|tire|tyre|pneu|roller|tread/.test(nodeName)) {
+            wheelNodes.push({ obj: node });
+          } else if (/wing|asa|pinion/.test(nodeName)) {
+            const side = /(^|[_\-. ])(l|left|esq)([_\-. ]|$)/.test(nodeName)
+              ? 1
+              : /(^|[_\-. ])(r|right|dir)([_\-. ]|$)/.test(nodeName)
+                ? -1
+                : node.position.x < 0
+                  ? 1
+                  : -1;
+            wingNodes.push({ obj: node, baseRotZ: node.rotation.z, side });
+          } else if (/tail|rabo|cauda/.test(nodeName)) {
+            tailNodes.push({ obj: node, baseRotY: node.rotation.y, baseRotZ: node.rotation.z });
+          }
           const m = node as THREE.Mesh;
           if (m.isMesh) {
             m.frustumCulled = false;
@@ -301,11 +327,14 @@ export const GlbAvatarViewport: React.FC<GlbAvatarViewportProps> = ({
 
         // 1. Configura o AnimationMixer e aplica o frame 0 de repouso ANTES de medir a altura!
         //    Assim, esqueletos com _rootJoint rotacionado (ex.: Doom Eternal) já ficam em pé na medição.
-        const clips = gltf.animations || [];
+        const clips = avatar.ignoreClips ? [] : gltf.animations || [];
         if (clips.length > 0) {
           mixer = new THREE.AnimationMixer(root);
           (Object.keys(CLIP_PATTERNS) as ClipRole[]).forEach((role) => {
-            const clip = clips.find((c) => CLIP_PATTERNS[role].some((re) => re.test(c.name)));
+            const named = avatar.clipRoles?.[role];
+            const clip =
+              (named ? clips.find((c) => c.name === named) : undefined) ??
+              clips.find((c) => CLIP_PATTERNS[role].some((re) => re.test(c.name)));
             if (clip) {
               const act = mixer!.clipAction(clip);
               act.setLoop(THREE.LoopRepeat, Infinity);
@@ -415,13 +444,41 @@ export const GlbAvatarViewport: React.FC<GlbAvatarViewportProps> = ({
       if (mixer) {
         mixer.update(dt);
       } else if (model) {
-        const amp = role === "run" ? 0.055 : role === "walk" ? 0.028 : 0.012;
-        const freq = role === "run" ? 10 : role === "walk" ? 6 : 2.2;
-        model.position.y = baseY + Math.abs(Math.sin(t * freq)) * amp;
+        // Sem pulos: mantém pés/rodas sempre firmes no chão (Y = baseY).
+        model.position.y = baseY;
       }
 
-      // Locomoção 3D longa em uma direção (~12s andando / ~6s correndo) seguida de giro 3D suave pela frente!
-      if (role === "walk" || role === "run") {
+      // Animações secundárias procedurais (asas batendo, rabo balançando, rodas girando)
+      for (const w of wingNodes) {
+        w.obj.rotation.z = w.baseRotZ + Math.sin(t * 3.8) * 0.22 * w.side;
+      }
+      for (const tl of tailNodes) {
+        tl.obj.rotation.y = tl.baseRotY + Math.sin(t * 3.2) * 0.26;
+        tl.obj.rotation.z = tl.baseRotZ + Math.cos(t * 1.6) * 0.08;
+      }
+
+      // Locomoção 3D: "roll" desliza suavemente como um carro sobre rodas (zero pulo);
+      // "walk"/"run" marcham sem salto; "float" permanece em pé de frente.
+      const prevX = posX;
+      if (isRolled && (role === "walk" || role === "run")) {
+        const legDuration = role === "run" ? 4.5 : 8.0;
+        const desiredYaw = locoDir > 0 ? 1.05 : -1.05;
+        let err = ((desiredYaw - locoYaw + Math.PI) % (Math.PI * 2)) - Math.PI;
+        if (err < -Math.PI) err += Math.PI * 2;
+        const turnBrake = Math.max(0.08, Math.cos(Math.min(Math.abs(err), Math.PI * 0.48)));
+        if (Math.abs(err) < 0.35) {
+          legElapsed += dt;
+        }
+        const progress = Math.min(1, legElapsed / legDuration);
+        const targetX = locoDir > 0 ? -boundX + 2 * boundX * progress : boundX - 2 * boundX * progress;
+        posX += (targetX - posX) * Math.min(1, dt * 4.2 * turnBrake);
+        if (legElapsed >= legDuration) {
+          legElapsed = 0;
+          locoDir = -locoDir;
+        }
+        posZ += (0 - posZ) * Math.min(1, dt * 4.0);
+        locoYaw = lerpAngle(locoYaw, desiredYaw, Math.min(1, dt * 3.8));
+      } else if (role === "walk" || role === "run") {
         const legDuration = role === "run" ? 6.0 : 12.0;
         const desiredYaw = locoDir > 0 ? 1.12 : -1.12;
         let err = ((desiredYaw - locoYaw + Math.PI) % (Math.PI * 2)) - Math.PI;
@@ -452,6 +509,18 @@ export const GlbAvatarViewport: React.FC<GlbAvatarViewportProps> = ({
         posZ += (targetZ - posZ) * Math.min(1, dt * 4.2);
         const desiredYaw = role === "shoot" ? -0.44 : role === "alert" ? 0.30 : 0.16;
         locoYaw = lerpAngle(locoYaw, desiredYaw, Math.min(1, dt * 5.2));
+      }
+
+      // Velocidade horizontal real para girar rodas e dar inclinação suave ao acelerar/frear
+      const speedX = dt > 0 ? (posX - prevX) / dt : 0;
+      for (const wh of wheelNodes) {
+        wh.obj.rotation.x += Math.abs(speedX) * dt * 8.0;
+      }
+      if (isRolled && model) {
+        const targetTilt = Math.max(-0.07, Math.min(0.07, Math.abs(speedX) * 0.25));
+        pivot.rotation.x += (targetTilt - pivot.rotation.x) * Math.min(1, dt * 6.0);
+      } else {
+        pivot.rotation.x = 0;
       }
 
       pivot.position.set(posX, 0, posZ);

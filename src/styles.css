@@ -970,8 +970,8 @@ body {
 }
 
 .avatar-stage.mood-smile .avatar-motion {
-  animation: avatar-pop 0.38s ease-out, avatar-bounce 0.9s 0.38s infinite ease-in-out,
-    avatar-sway 1.8s 0.38s infinite ease-in-out;
+  animation: avatar-pop 0.38s ease-out, avatar-sway 2.2s 0.38s infinite ease-in-out,
+    avatar-breathe 3.0s 0.38s infinite ease-in-out;
 }
 
 .avatar-stage.mood-cry .avatar-motion {
@@ -1465,8 +1465,7 @@ body {
 
 @keyframes avatar-bounce {
   0%, 100% { translate: 0 0; }
-  40% { translate: 0 -5px; }
-  70% { translate: 0 1px; }
+  50% { translate: 0 0; }
 }
 
 @keyframes avatar-sway {
@@ -1512,9 +1511,7 @@ body {
 
 @keyframes avatar-hop {
   0%, 100% { transform: translateY(0) scale(1, 1); }
-  15% { transform: translateY(0) scale(1.05, 0.95); }
-  45% { transform: translateY(-9px) scale(0.97, 1.03); }
-  75% { transform: translateY(0) scale(1.03, 0.97); }
+  50% { transform: translateY(0) scale(1.02, 0.98); }
 }
 
 @keyframes avatar-peek {
@@ -1532,16 +1529,12 @@ body {
 
 @keyframes avatar-patrol-walk {
   0%, 100% { transform: translateX(-8px) translateY(0); }
-  25% { transform: translateX(0) translateY(-2px); }
   50% { transform: translateX(8px) translateY(0); }
-  75% { transform: translateX(0) translateY(-2px); }
 }
 
 @keyframes avatar-patrol-run {
   0%, 100% { transform: translateX(-11px) translateY(0); }
-  25% { transform: translateX(0) translateY(-3px); }
   50% { transform: translateX(11px) translateY(0); }
-  75% { transform: translateX(0) translateY(-3px); }
 }
 
 @keyframes avatar-shotgun-recoil {

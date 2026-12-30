@@ -7,6 +7,7 @@ import {
   fightActivities,
   spriteFor,
   spriteFrames,
+  type Model3DAvatarDefinition,
 } from "./catalog";
 import { ACTIVITIES, AVATAR_MOODS, FIGHT_ACTIVITIES } from "../types";
 
@@ -131,8 +132,20 @@ describe("catálogo de skins", () => {
     }
   });
 
+  it("inclui os avatares locais importados, com clipes mapeados existentes e sem repetir ids", () => {
+    const locais = AVATAR_CATALOG.filter(
+      (a): a is Model3DAvatarDefinition => a.kind === "model3d" && a.modelUrl.startsWith("/models/avatares-locais/")
+    );
+    expect(locais).toHaveLength(15);
+    expect(new Set(AVATAR_CATALOG.map((a) => a.id)).size).toBe(AVATAR_CATALOG.length);
+    expect(locais.find((m) => m.id === "ai-robot")?.motionStyle).toBe("roll");
+    expect(locais.find((m) => m.id === "doom-eternal-local")?.ignoreClips).toBe(true);
+  });
+
   it("inclui os 5 personagens Doom como avatares 3D reais em tempo real (.glb)", () => {
-    const models3d = AVATAR_CATALOG.filter((a) => a.kind === "model3d");
+    const models3d = AVATAR_CATALOG.filter(
+      (a) => a.kind === "model3d" && a.modelUrl.startsWith("/models/doom/")
+    );
     expect(models3d.map((m) => m.id).sort()).toEqual([
       "doom-classic",
       "doom-eternal",

@@ -12,7 +12,7 @@ import { ACTIVITY_LABELS } from "../utils/dailyRoutine";
 import { GlbAvatarViewport } from "./GlbAvatarViewport";
 
 export const BLINK_MS = 140;
-const FIDGETS = ["hop", "peek", "wiggle"] as const;
+const FIDGETS = ["peek", "wiggle"] as const;
 type Fidget = (typeof FIDGETS)[number];
 const FIDGET_MS = 900;
 

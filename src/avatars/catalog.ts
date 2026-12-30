@@ -1,6 +1,6 @@
 import { ACTIVITIES, AVATAR_MOODS, FIGHT_ACTIVITIES, isAvatarMood, type Activity, type AvatarMood } from "../types";
 
-export type AvatarMotionStyle = "float" | "patrol";
+export type AvatarMotionStyle = "float" | "patrol" | "roll";
 
 interface BaseAvatar {
   id: string;
@@ -38,6 +38,9 @@ export interface SpriteAvatarDefinition extends BaseAvatar {
   fallbackMood: AvatarMood;
 }
 
+/** Papel de um clipe de animação embutido no .glb (usado nas moods e rotinas). */
+export type AvatarClipRole = "walk" | "run" | "shoot" | "idle" | "thinking" | "talking" | "alert";
+
 /** Avatar 3D em tempo real (.glb / glTF 2.0) renderizado via Three.js PBR com transparência. */
 export interface Model3DAvatarDefinition extends BaseAvatar {
   kind: "model3d";
@@ -46,6 +49,10 @@ export interface Model3DAvatarDefinition extends BaseAvatar {
   cameraY?: number;
   cameraZ?: number;
   lookAtY?: number;
+  /** Nome exato do clipe de cada papel; sem ele, o visualizador procura pelo nome (regex). */
+  clipRoles?: Partial<Record<AvatarClipRole, string>>;
+  /** Ignora os clipes embutidos (ex.: um único clipe de ragdoll que derrubaria o personagem). */
+  ignoreClips?: boolean;
 }
 
 /** Quadros de um humor: o principal e as variações usadas para piscar e falar. */
@@ -243,9 +250,58 @@ const SPRITE_AVATARS = buildSpriteSkins(
   import.meta.glob<string>("./skins/*/*.{png,webp}", { eager: true, import: "default", query: "?url" })
 );
 
+/**
+ * Avatares 3D importados de pacotes baixados (glTF convertido para .glb e otimizado: texturas de 1024 px).
+ * Ficam em public/models/avatares-locais/ e NÃO fazem parte do repositório (ver .gitignore).
+ * Os clipes mapeados são os que cada modelo traz; os sem clipes ficam parados com o movimento procedural.
+ */
+const LOCAL_3D_AVATARS: Model3DAvatarDefinition[] = [
+  { kind: "model3d", id: "ai-robot", name: "AI Robot", tagline: "Robô 3D com rodas · desliza suavemente sem pular", primaryColor: "#38bdf8", modelUrl: "/models/avatares-locais/ai-robot/model.glb", motionStyle: "roll" },
+  { kind: "model3d", id: "angel-paladin", name: "Paladino Anjo", tagline: "Paladino 3D · flutua em repouso", primaryColor: "#fde68a", modelUrl: "/models/avatares-locais/angel-paladin/model.glb", motionStyle: "float" },
+  { kind: "model3d", id: "centurion-mech", name: "Centurião Mech", tagline: "Mech 3D · parado com a animação do modelo", primaryColor: "#f97316", modelUrl: "/models/avatares-locais/centurion-mech/model.glb", motionStyle: "float" },
+  { kind: "model3d", id: "dark-elf-assassin", name: "Assassina Elfa", tagline: "Assassina 3D · parada, sem animação de combate", primaryColor: "#a78bfa", modelUrl: "/models/avatares-locais/dark-elf-assassin/model.glb", motionStyle: "float" },
+  { kind: "model3d", id: "demon-lord-queen", name: "Rainha Demônio", tagline: "Rainha 3D · flutua em repouso", primaryColor: "#c026d3", modelUrl: "/models/avatares-locais/demon-lord-queen/model.glb", motionStyle: "float" },
+  { kind: "model3d", id: "doom-eternal-local", name: "Doom Eternal (importado)", tagline: "Doom 3D importado · parado (o clipe embutido é só de ragdoll)", primaryColor: "#22c55e", modelUrl: "/models/avatares-locais/doom-eternal-local/model.glb", motionStyle: "float", ignoreClips: true },
+  { kind: "model3d", id: "doom-voxel-marines", name: "Marine Voxel", tagline: "Marine voxel 3D · flutua em repouso", primaryColor: "#84cc16", modelUrl: "/models/avatares-locais/doom-voxel-marines/model.glb", motionStyle: "float" },
+  { kind: "model3d", id: "master-chief", name: "Master Chief", tagline: "Master Chief 3D · flutua em repouso (CC-BY-NC: uso não comercial)", primaryColor: "#3b82f6", modelUrl: "/models/avatares-locais/master-chief/model.glb", motionStyle: "float" },
+  {
+    kind: "model3d",
+    id: "red-character",
+    name: "Personagem Vermelho",
+    tagline: "Personagem 3D recriada com esqueleto · anda em repouso, dança no almoço, fala no jantar",
+    primaryColor: "#f43f5e",
+    modelUrl: "/models/avatares-locais/red-character/model.glb",
+    motionStyle: "patrol",
+    lunchLabel: "dançando!",
+    clipRoles: { idle: "idle", walk: "walk", run: "run", shoot: "dance", talking: "talk", thinking: "talk", alert: "wave" },
+  },
+  { kind: "model3d", id: "robot", name: "Robô", tagline: "Robô 3D · parado com a animação do modelo", primaryColor: "#94a3b8", modelUrl: "/models/avatares-locais/robot/model.glb", motionStyle: "float" },
+  { kind: "model3d", id: "robot-wolf", name: "Robô Lobo", tagline: "Robô lobo 3D · flutua em repouso", primaryColor: "#a3a3a3", modelUrl: "/models/avatares-locais/robot-wolf/model.glb", motionStyle: "float" },
+  { kind: "model3d", id: "ronin-samurai", name: "Ronin Samurai", tagline: "Samurai 3D com espada · parado, sem animação de combate", primaryColor: "#f59e0b", modelUrl: "/models/avatares-locais/ronin-samurai/model.glb", motionStyle: "float" },
+  { kind: "model3d", id: "skeleton-knight", name: "Cavaleiro Esqueleto", tagline: "Cavaleiro 3D com espada · parado, sem animação de combate", primaryColor: "#e2e8f0", modelUrl: "/models/avatares-locais/skeleton-knight/model.glb", motionStyle: "float" },
+  {
+    kind: "model3d",
+    id: "starscream-arena",
+    name: "Starscream (arena)",
+    tagline: "Starscream 3D com clipes de arena · anda em repouso, tiro no almoço",
+    primaryColor: "#facc15",
+    modelUrl: "/models/avatares-locais/starscream-arena/model.glb",
+    motionStyle: "patrol",
+    lunchLabel: "atirando!",
+    clipRoles: {
+      walk: "Starscream_Walk_Forward",
+      idle: "Starscream_Idle",
+      shoot: "Starscream_Range_1",
+      alert: "FX_ANIM_Starscream_Attack3",
+    },
+  },
+  { kind: "model3d", id: "toy-robot", name: "Robô de Brinquedo", tagline: "Robô de brinquedo 3D · flutua em repouso", primaryColor: "#fb923c", modelUrl: "/models/avatares-locais/toy-robot/model.glb", motionStyle: "float" },
+];
+
 export const AVATAR_CATALOG: AvatarDefinition[] = [
   ...VECTOR_AVATARS,
   ...BUILTIN_3D_AVATARS,
+  ...LOCAL_3D_AVATARS,
   ...SPRITE_AVATARS,
 ];
 
