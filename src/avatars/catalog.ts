@@ -18,7 +18,7 @@ interface BaseAvatar {
 export interface VectorAvatarDefinition extends BaseAvatar {
   kind: "vector";
   secondaryColor: string;
-  earStyle: "antenna" | "fox" | "cat" | "visor";
+  earStyle: "antenna" | "fox" | "cat" | "visor" | "sparkle";
 }
 
 /**
@@ -110,6 +110,15 @@ const VECTOR_AVATARS: VectorAvatarDefinition[] = [
     primaryColor: "#10b981",
     secondaryColor: "#047857",
     earStyle: "visor",
+  },
+  {
+    kind: "vector",
+    id: "sparkle",
+    name: "Sparkle",
+    tagline: "Assistente em coral com a estrela de brilho, no estilo do Claude",
+    primaryColor: "#d97757",
+    secondaryColor: "#f4a68a",
+    earStyle: "sparkle",
   },
 ];
 
@@ -296,6 +305,90 @@ const LOCAL_3D_AVATARS: Model3DAvatarDefinition[] = [
     },
   },
   { kind: "model3d", id: "toy-robot", name: "Robô de Brinquedo", tagline: "Robô de brinquedo 3D · flutua em repouso", primaryColor: "#fb923c", modelUrl: "/models/avatares-locais/toy-robot/model.glb", motionStyle: "float" },
+  {
+    kind: "model3d",
+    id: "sparkle-3d",
+    name: "Sparkle 3D",
+    tagline: "Estrela de brilho coral em 3D · anda em repouso, acena no almoço, fala no jantar",
+    primaryColor: "#d97757",
+    modelUrl: "/models/avatares-locais/sparkle/model.glb",
+    motionStyle: "patrol",
+    lunchLabel: "acenando!",
+    clipRoles: { idle: "idle", walk: "walk", run: "walk", shoot: "wave", talking: "talk", thinking: "talk", alert: "wave" },
+  },
+  {
+    kind: "model3d",
+    id: "orange-character",
+    name: "Personagem Laranja",
+    tagline: "Personagem laranja 3D em blocos · criado no Blender",
+    primaryColor: "#ff6600",
+    modelUrl: "/models/avatares-locais/orange-character/model.glb",
+    motionStyle: "float",
+  },
+  {
+    kind: "model3d",
+    id: "king-kai",
+    name: "Senhor Kaioh",
+    tagline: "Senhor Kaioh 3D · criado no Blender com antenas, óculos e emblema",
+    primaryColor: "#3db8b3",
+    modelUrl: "/models/avatares-locais/king-kai/model.glb",
+    motionStyle: "float",
+  },
+  {
+    kind: "model3d",
+    id: "dollyinho",
+    name: "Dollyinho",
+    tagline: "Dollyinho 3D · criado no Blender em T-pose com brilho de garrafa",
+    primaryColor: "#16a34a",
+    modelUrl: "/models/avatares-locais/dollyinho/model.glb",
+    motionStyle: "float",
+  },
+  {
+    kind: "model3d",
+    id: "baby-goku-ss4",
+    name: "Baby Goku SS4",
+    tagline: "Baby Goku Super Saiyajin 4 em 3D · flutua em repouso",
+    primaryColor: "#ef4444",
+    modelUrl: "/models/avatares-locais/baby-goku-ss4/model.glb",
+    motionStyle: "float",
+  },
+  {
+    kind: "model3d",
+    id: "minecraft-steve",
+    name: "Steve (Minecraft)",
+    tagline: "Steve 3D rigado com camada externa · anda em repouso",
+    primaryColor: "#0ea5e9",
+    modelUrl: "/models/avatares-locais/minecraft-steve/model.glb",
+    motionStyle: "patrol",
+    clipRoles: { idle: "Skeleton|Idle", walk: "Skeleton|Walking" },
+  },
+  {
+    kind: "model3d",
+    id: "fiat-uno-1998",
+    name: "Fiat Uno 1998",
+    tagline: "Fiat Uno 1998 em 3D · desliza suavemente pelas rodas",
+    primaryColor: "#e2e8f0",
+    modelUrl: "/models/avatares-locais/fiat-uno-1998/model.glb",
+    motionStyle: "roll",
+  },
+  {
+    kind: "model3d",
+    id: "tung-tung-sahur",
+    name: "Tung Tung Sahur",
+    tagline: "Tung Tung Tung Sahur em 3D · flutua em repouso",
+    primaryColor: "#a16207",
+    modelUrl: "/models/avatares-locais/tung-tung-sahur/model.glb",
+    motionStyle: "float",
+  },
+  {
+    kind: "model3d",
+    id: "patrick",
+    name: "Patrick",
+    tagline: "Patrick Estrela em 3D · flutua em repouso",
+    primaryColor: "#f472b6",
+    modelUrl: "/models/avatares-locais/patrick/model.glb",
+    motionStyle: "float",
+  },
 ];
 
 export const AVATAR_CATALOG: AvatarDefinition[] = [

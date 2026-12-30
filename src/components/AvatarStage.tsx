@@ -334,6 +334,13 @@ const VectorFace: React.FC<{
         {avatar.earStyle === "visor" && (
           <circle cx="60" cy="64" r="46" fill="none" stroke="#cbd5e1" strokeWidth="4" opacity="0.7" />
         )}
+        {avatar.earStyle === "sparkle" && (
+          <>
+            <polygon points="60,2 64,11 73,15 64,19 60,28 56,19 47,15 56,11" fill={avatar.secondaryColor} />
+            <polygon points="104,22 106,27 111,29 106,31 104,36 102,31 97,29 102,27" fill={avatar.secondaryColor} />
+            <polygon points="16,22 18,27 23,29 18,31 16,36 14,31 9,29 14,27" fill={avatar.secondaryColor} />
+          </>
+        )}
 
         {/* Head */}
         <rect x="20" y="24" width="80" height="76" rx="28" fill={faceFill} />

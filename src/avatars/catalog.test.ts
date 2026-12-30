@@ -136,9 +136,11 @@ describe("catálogo de skins", () => {
     const locais = AVATAR_CATALOG.filter(
       (a): a is Model3DAvatarDefinition => a.kind === "model3d" && a.modelUrl.startsWith("/models/avatares-locais/")
     );
-    expect(locais).toHaveLength(15);
+    expect(locais).toHaveLength(24);
     expect(new Set(AVATAR_CATALOG.map((a) => a.id)).size).toBe(AVATAR_CATALOG.length);
     expect(locais.find((m) => m.id === "ai-robot")?.motionStyle).toBe("roll");
+    expect(locais.find((m) => m.id === "fiat-uno-1998")?.motionStyle).toBe("roll");
+    expect(locais.find((m) => m.id === "minecraft-steve")?.motionStyle).toBe("patrol");
     expect(locais.find((m) => m.id === "doom-eternal-local")?.ignoreClips).toBe(true);
   });
 
