@@ -18,12 +18,15 @@ android {
     compileSdk = 37
     namespace = "com.asmonux.assis"
     defaultConfig {
-        manifestPlaceholders["usesCleartextTraffic"] = "false"
+        manifestPlaceholders["usesCleartextTraffic"] = "true"
         applicationId = "com.asmonux.assis"
         minSdk = 24
         targetSdk = 37
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+    }
+    packaging {
+        jniLibs.useLegacyPackaging = true
     }
     buildTypes {
         getByName("debug") {

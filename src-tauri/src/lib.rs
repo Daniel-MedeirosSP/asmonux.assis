@@ -2095,6 +2095,13 @@ pub fn run() {
                     llm_cfg.llm_binary_path = bin.display().to_string();
                 }
             }
+            #[cfg(target_os = "android")]
+            if let Ok(lib_dir) = std::env::var("ASMONUX_NATIVE_LIB_DIR") {
+                let candidate = PathBuf::from(lib_dir).join("libllama_server.so");
+                if candidate.is_file() {
+                    llm_cfg.llm_binary_path = candidate.display().to_string();
+                }
+            }
             let bundled_stt_binary = resources
                 .as_deref()
                 .and_then(|r| runtime::bundled_binary(r, "sherpa/bin", config::DEFAULT_STT_BINARY))
