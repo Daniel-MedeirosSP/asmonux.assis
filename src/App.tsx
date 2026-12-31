@@ -620,7 +620,8 @@ export const App: React.FC = () => {
   };
 
   const sendText = async (
-    overrideText?: string
+    overrideText?: string,
+    forceSpeak = false
   ): Promise<Pick<AssistantReply, "text" | "prompt_search_engines" | "pending_terminal_command" | "mermaid"> | null> => {
     const textToSend = (overrideText ?? input).trim();
     if (!textToSend || busy) return null;
@@ -658,7 +659,7 @@ export const App: React.FC = () => {
         },
       ]);
 
-      if (autoSpeak && reply.text) {
+      if ((autoSpeak || forceSpeak) && reply.text) {
         setMood("speaking");
         if (speakTimerRef.current !== null) window.clearTimeout(speakTimerRef.current);
         // tts_speak só dispara o processo de voz; estima a duração (~14 caracteres/s) para voltar ao humor.
@@ -792,7 +793,7 @@ export const App: React.FC = () => {
       try {
         const transcript = await invoke<string>("stt_transcribe_wav", { wavBytes });
         if (transcript.trim()) {
-          await sendText(transcript);
+          await sendText(transcript, true);
         } else {
           setMood("idle");
         }
@@ -807,6 +808,12 @@ export const App: React.FC = () => {
     }
 
     try {
+      // Barge-in: interrompe qualquer fala em andamento assim que o usuário começa a gravar.
+      if (speakTimerRef.current !== null) {
+        window.clearTimeout(speakTimerRef.current);
+        speakTimerRef.current = null;
+      }
+      invoke("tts_stop").catch(() => {});
       if (!navigator.mediaDevices?.getUserMedia) {
         throw new Error("captura de áudio não suportada neste WebView");
       }

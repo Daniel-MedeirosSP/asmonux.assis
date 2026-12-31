@@ -127,6 +127,8 @@ export const GlbAvatarViewport: React.FC<GlbAvatarViewportProps> = ({
   const stayUpright = avatar.motionStyle === "float";
   const isRolled = avatar.motionStyle === "roll";
   const roleRef = useRef<ClipRole>(resolveDesiredRole(mood, activity, stayUpright));
+  const moodRef = useRef<AvatarMood>(mood);
+  const activityRef = useRef<Activity | null | undefined>(activity);
   const userOrbitRef = useRef(0);
   const dragRef = useRef<{ active: boolean; startX: number; startOrbit: number }>({
     active: false,
@@ -136,6 +138,8 @@ export const GlbAvatarViewport: React.FC<GlbAvatarViewportProps> = ({
   const [fallback, setFallback] = useState(false);
 
   roleRef.current = resolveDesiredRole(mood, activity, stayUpright);
+  moodRef.current = mood;
+  activityRef.current = activity;
 
   // Redimensionamento leve sem destruir contexto WebGL nem recarregar o .glb!
   useEffect(() => {
@@ -235,10 +239,12 @@ export const GlbAvatarViewport: React.FC<GlbAvatarViewportProps> = ({
     stageGroup.add(pivot);
 
     let model: THREE.Object3D | null = null;
+    let baseScale = new THREE.Vector3(1, 1, 1);
     let mixer: THREE.AnimationMixer | null = null;
     const actions = new Map<ClipRole, THREE.AnimationAction>();
     let activeAction: THREE.AnimationAction | null = null;
     let appliedRole: ClipRole | null = null;
+    let baseX = 0;
     let baseY = 0;
 
     // Partes móveis procedurais detectadas por nome (asas, rabos/caudas e rodas)
@@ -356,8 +362,9 @@ export const GlbAvatarViewport: React.FC<GlbAvatarViewportProps> = ({
         const box = computeSkinnedBounds(root);
         const dim = new THREE.Vector3();
         box.getSize(dim);
-        const sc = dim.y > 0.01 ? 1.80 / dim.y : 1;
+        const sc = (dim.y > 0.01 ? 1.80 / dim.y : 1) * (avatar.scale ?? 1);
         root.scale.multiplyScalar(sc);
+        baseScale.copy(root.scale);
 
         const box2 = computeSkinnedBounds(root);
         const center2 = new THREE.Vector3();
@@ -365,6 +372,7 @@ export const GlbAvatarViewport: React.FC<GlbAvatarViewportProps> = ({
         root.position.x -= center2.x;
         root.position.z -= center2.z;
         root.position.y -= box2.min.y;
+        baseX = root.position.x;
         baseY = root.position.y;
 
         if (mixer) {
@@ -444,8 +452,114 @@ export const GlbAvatarViewport: React.FC<GlbAvatarViewportProps> = ({
       if (mixer) {
         mixer.update(dt);
       } else if (model) {
-        // Sem pulos: mantém pés/rodas sempre firmes no chão (Y = baseY).
-        model.position.y = baseY;
+        // Animações procedurais expressivas (estilo Zéfiro/Bento) para modelos 3D sem clipes embutidos.
+        const curMood = moodRef.current;
+        const curAct = activityRef.current;
+        let offY = 0;
+        let offX = 0;
+        let tiltX = 0;
+        let tiltZ = 0;
+        let swayY = 0;
+        let sqY = 1;
+        let sqXZ = 1;
+
+        if (isRolled) {
+          // Veículos/robôs com rodas: vibração sutil de motor + inclinação, sempre colados no chão.
+          if (curMood === "speaking" || curMood === "smile") {
+            const b = Math.sin(t * 7.5);
+            sqY = 1 + b * 0.025;
+            sqXZ = 1 - b * 0.015;
+            tiltX = Math.sin(t * 3.8) * 0.03;
+          } else if (curMood === "angry") {
+            offX = Math.sin(t * 38.0) * 0.018;
+            tiltX = 0.04;
+          } else {
+            sqY = 1 + Math.sin(t * 14.0) * 0.008;
+          }
+        } else if (curAct === "coffee" || curAct === "water") {
+          const sip = Math.pow(Math.max(0, Math.sin(t * 2.2)), 2);
+          tiltX = -sip * 0.14;
+          offY = Math.sin(t * 2.2) * 0.02;
+          sqY = 1 + sip * 0.02;
+        } else if (curAct === "lunch") {
+          const chomp = Math.abs(Math.sin(t * 5.2));
+          offY = chomp * 0.055;
+          tiltX = Math.sin(t * 5.2) * 0.08;
+          sqY = 1 + Math.sin(t * 10.4) * 0.035;
+          sqXZ = 1 - Math.sin(t * 10.4) * 0.02;
+        } else if (curAct === "dinner") {
+          const talk = Math.abs(Math.sin(t * 6.5));
+          offY = talk * 0.04;
+          tiltX = Math.sin(t * 6.5) * 0.07;
+          tiltZ = Math.sin(t * 3.2) * 0.05;
+          sqY = 1 + talk * 0.03;
+          sqXZ = 1 - talk * 0.015;
+        } else if (curAct === "working" || curMood === "thinking") {
+          swayY = Math.sin(t * 1.4) * 0.20;
+          tiltZ = Math.sin(t * 1.8) * 0.09;
+          tiltX = 0.06 + Math.sin(t * 3.2) * 0.03;
+          offY = Math.sin(t * 2.6) * 0.03;
+          sqY = 1 + Math.sin(t * 2.6) * 0.018;
+        } else if (curMood === "speaking") {
+          const talk = Math.sin(t * 9.0);
+          offY = Math.abs(talk) * 0.05;
+          tiltX = Math.sin(t * 5.5) * 0.07;
+          tiltZ = Math.sin(t * 3.6) * 0.06;
+          sqY = 1 + talk * 0.042;
+          sqXZ = 1 - talk * 0.024;
+        } else if (curMood === "smile") {
+          const hop = Math.abs(Math.sin(t * 5.0));
+          offY = hop * 0.14;
+          tiltZ = Math.sin(t * 5.0) * 0.10;
+          sqY = 1 + (hop - 0.5) * 0.07;
+          sqXZ = 1 - (hop - 0.5) * 0.04;
+        } else if (curMood === "listening") {
+          tiltX = 0.10;
+          tiltZ = 0.08 + Math.sin(t * 1.8) * 0.03;
+          offY = Math.sin(t * 2.4) * 0.025;
+          sqY = 1 + Math.sin(t * 2.4) * 0.02;
+        } else if (curMood === "angry") {
+          offX = Math.sin(t * 42.0) * 0.028;
+          tiltX = 0.13;
+          tiltZ = Math.sin(t * 18.0) * 0.05;
+          sqY = 1 + Math.sin(t * 24.0) * 0.025;
+          sqXZ = 1 - Math.sin(t * 24.0) * 0.015;
+        } else if (curMood === "cry") {
+          offX = Math.sin(t * 26.0) * 0.012;
+          tiltX = 0.16 + Math.sin(t * 6.0) * 0.03;
+          sqY = 0.93 + Math.sin(t * 6.0) * 0.022;
+          sqXZ = 1.04 - Math.sin(t * 6.0) * 0.012;
+        } else if (curMood === "nauseous") {
+          tiltZ = Math.sin(t * 1.9) * 0.15;
+          tiltX = Math.cos(t * 1.4) * 0.09;
+          offY = Math.sin(t * 1.9) * 0.035;
+        } else if (curMood === "flu") {
+          offX = Math.sin(t * 36.0) * 0.016;
+          tiltX = 0.10;
+          sqY = 0.95 + Math.sin(t * 3.0) * 0.015;
+        } else if (curMood === "migraine") {
+          const pulse = Math.pow(Math.max(0, Math.sin(t * 4.5)), 3);
+          tiltZ = 0.11 + pulse * 0.08;
+          tiltX = 0.06 + pulse * 0.05;
+          offX = pulse * Math.sin(t * 35.0) * 0.015;
+        } else {
+          // Idle: respiração suave, balanço leve e olhar sereno (estilo Zéfiro/Bento).
+          const breath = Math.sin(t * 2.1);
+          sqY = 1 + breath * 0.024;
+          sqXZ = 1 - breath * 0.014;
+          offY = Math.max(0, breath) * 0.03;
+          tiltZ = Math.sin(t * 1.1) * 0.038;
+          swayY = Math.sin(t * 0.75) * 0.09;
+        }
+
+        model.position.y = baseY + offY;
+        model.position.x += (baseX + offX - model.position.x) * Math.min(1, dt * 18.0);
+        model.scale.set(baseScale.x * sqXZ, baseScale.y * sqY, baseScale.z * sqXZ);
+        pivot.rotation.z = tiltZ;
+        if (!isRolled) {
+          pivot.rotation.x = tiltX;
+        }
+        locoYaw += swayY * dt * 0.5;
       }
 
       // Animações secundárias procedurais (asas batendo, rabo balançando, rodas girando)
@@ -519,7 +633,7 @@ export const GlbAvatarViewport: React.FC<GlbAvatarViewportProps> = ({
       if (isRolled && model) {
         const targetTilt = Math.max(-0.07, Math.min(0.07, Math.abs(speedX) * 0.25));
         pivot.rotation.x += (targetTilt - pivot.rotation.x) * Math.min(1, dt * 6.0);
-      } else {
+      } else if (mixer) {
         pivot.rotation.x = 0;
       }
 

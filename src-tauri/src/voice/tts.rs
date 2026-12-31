@@ -157,9 +157,11 @@ fn play_wav_file(path: &std::path::Path) -> Result<Child, TtsError> {
     }
     #[cfg(target_os = "linux")]
     {
-        Command::new("aplay")
+        Command::new("pw-play")
             .arg(path)
             .spawn()
+            .or_else(|_| Command::new("paplay").arg(path).spawn())
+            .or_else(|_| Command::new("aplay").arg(path).spawn())
             .map_err(|e| TtsError::SynthesisFailed(e.to_string()))
     }
 }

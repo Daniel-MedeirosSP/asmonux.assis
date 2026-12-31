@@ -1,4 +1,4 @@
-use crate::config::AsmonuxAssisConfig;
+use crate::config::{AsmonuxAssisConfig, PerformanceProfile};
 use crate::runtime::resolve_binary;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -46,7 +46,7 @@ pub fn transcribe_wav_bytes(wav_bytes: &[u8], cfg: &AsmonuxAssisConfig) -> Resul
     let tmp_wav = std::env::temp_dir().join(format!("asmonux_assis_stt_{}.wav", Uuid::new_v4()));
     fs::write(&tmp_wav, wav_bytes).map_err(|e| SttError::AudioIo(e.to_string()))?;
     let output = Command::new(resolve_binary(&cfg.stt_binary_path))
-        .args(sherpa_args(model, &tmp_wav))
+        .args(sherpa_args(model, &tmp_wav, cfg.performance_profile))
         .output();
     let _ = fs::remove_file(&tmp_wav);
 
@@ -63,10 +63,20 @@ pub fn transcribe_wav_bytes(wav_bytes: &[u8], cfg: &AsmonuxAssisConfig) -> Resul
     })
 }
 
-fn sherpa_args(model: &Path, wav: &Path) -> Vec<String> {
+/// Limita threads do Parakeet/sherpa-onnx conforme o perfil para manter o app leve em CPU/RAM.
+fn stt_threads_for_profile(profile: PerformanceProfile) -> usize {
+    let cpus = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
+    match profile {
+        PerformanceProfile::Performance => cpus.clamp(1, 3),
+        PerformanceProfile::Auto | PerformanceProfile::Balanced => cpus.clamp(2, 4),
+        PerformanceProfile::Quality => cpus.clamp(2, 8),
+    }
+}
+
+fn sherpa_args(model: &Path, wav: &Path, profile: PerformanceProfile) -> Vec<String> {
     let file = |name: &str| model.join(name).display().to_string();
     // `nemo_transducer` carrega o modelo uma vez só (sem ele o sherpa-onnx tenta outros tipos antes).
-    let threads = std::thread::available_parallelism().map(|n| n.get().clamp(1, 4)).unwrap_or(2);
+    let threads = stt_threads_for_profile(profile);
     vec![
         format!("--tokens={}", file("tokens.txt")),
         format!("--encoder={}", file("encoder.int8.onnx")),
@@ -105,11 +115,14 @@ mod tests {
 
     #[test]
     fn passes_the_parakeet_model_files_to_sherpa() {
-        let args = sherpa_args(Path::new("/m"), Path::new("/tmp/a.wav"));
+        let args = sherpa_args(Path::new("/m"), Path::new("/tmp/a.wav"), PerformanceProfile::Performance);
         assert!(args.contains(&"--encoder=/m/encoder.int8.onnx".to_string()));
         assert!(args.contains(&"--tokens=/m/tokens.txt".to_string()));
         assert!(args.contains(&"--model-type=nemo_transducer".to_string()));
         assert_eq!(args.last().unwrap(), "/tmp/a.wav");
+        assert!(stt_threads_for_profile(PerformanceProfile::Performance) <= 3);
+        assert!(stt_threads_for_profile(PerformanceProfile::Balanced) <= 4);
+        assert!(stt_threads_for_profile(PerformanceProfile::Quality) <= 8);
     }
 
     #[test]
