@@ -99,7 +99,10 @@ struct LlmInner {
 }
 
 // A primeira carga do modelo direto do disco leva ~8 s (as seguintes, ~1 s): esperar falhava a 1ª pergunta.
+#[cfg(not(target_os = "android"))]
 const STARTUP_TIMEOUT_MS: u64 = 15_000;
+#[cfg(target_os = "android")]
+const STARTUP_TIMEOUT_MS: u64 = 45_000;
 
 /// Manages the local <= 2GB LLM (`llama-server`) with 3-state power switch:
 /// - `Auto`: 0 MB when idle, fast warm-up on demand (`--mmap`), auto-shutdown after idle timeout
@@ -323,25 +326,49 @@ impl LlmLifecycleManager {
             .arg("-b")
             .arg(tuning.llm_batch.to_string())
             .arg("-ub")
-            .arg(tuning.llm_ubatch.to_string())
-            .arg("-fa")
+            .arg(tuning.llm_ubatch.to_string());
+        #[cfg(not(target_os = "android"))]
+        cmd.arg("-fa")
             .arg("auto")
             .arg("-ctk")
             .arg("q8_0")
             .arg("-ctv")
             .arg("q8_0")
             .arg("--n-gpu-layers")
-            .arg(tuning.llm_gpu_layers.to_string())
-            // Modelos com "raciocínio" (Qwen3, Granite...) gastariam os 240 tokens pensando:
-            // respostas 3-4x mais lentas e às vezes vazias. Sem efeito nos demais.
-            .arg("--reasoning-budget")
+            .arg(tuning.llm_gpu_layers.to_string());
+        #[cfg(target_os = "android")]
+        cmd.arg("-fa")
+            .arg("off")
+            .arg("--n-gpu-layers")
+            .arg("0");
+        // Modelos com "raciocínio" (Qwen3, Granite...) gastariam os 240 tokens pensando:
+        // respostas 3-4x mais lentas e às vezes vazias. Sem efeito nos demais.
+        cmd.arg("--reasoning-budget")
             .arg("0");
         if tuning.llm_no_warmup {
             cmd.arg("--no-warmup");
         }
+        #[cfg(target_os = "android")]
+        {
+            if let Some(log_path) = model_path.parent().and_then(|p| p.parent()).map(|d| d.join("logs").join("llama_server.log")) {
+                let _ = std::fs::create_dir_all(log_path.parent().unwrap_or(std::path::Path::new(".")));
+                if let Ok(f) = std::fs::File::create(&log_path) {
+                    if let Ok(f2) = f.try_clone() {
+                        cmd.stdout(Stdio::from(f)).stderr(Stdio::from(f2));
+                    } else {
+                        cmd.stdout(Stdio::null()).stderr(Stdio::null());
+                    }
+                } else {
+                    cmd.stdout(Stdio::null()).stderr(Stdio::null());
+                }
+            } else {
+                cmd.stdout(Stdio::null()).stderr(Stdio::null());
+            }
+        }
+        #[cfg(not(target_os = "android"))]
         cmd.stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .kill_on_drop(true);
+            .stderr(Stdio::null());
+        cmd.kill_on_drop(true);
 
         let child = cmd.spawn().map_err(|e| LlmError::SpawnFailed(e.to_string()))?;
 
