@@ -2040,18 +2040,24 @@ fn bring_window_to_front(app: &tauri::AppHandle, raising: &Arc<AtomicBool>) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let base_dir = AsmonuxAssisConfig::default_base_dir();
-    let cfg = AsmonuxAssisConfig::load_or_create(&base_dir).expect("Falha ao inicializar config Asmonux.Assis");
-    let wake_port = cfg.browser_bridge_port.saturating_add(2);
+    #[cfg(desktop)]
+    let (startup_cfg, wake_port) = {
+        let base_dir = AsmonuxAssisConfig::default_base_dir();
+        let cfg = AsmonuxAssisConfig::load_or_create(&base_dir).expect("Falha ao inicializar config Asmonux.Assis");
+        let wake_port = cfg.browser_bridge_port.saturating_add(2);
 
-    // Instância única: se o Asmonux.Assis já estiver rodando e o usuário clicar novamente no ícone/atalho,
-    // traz a janela existente para o primeiro plano e encerra esta segunda instância.
-    let wake_addr = SocketAddr::from(([127, 0, 0, 1], wake_port));
-    if let Ok(mut stream) = TcpStream::connect_timeout(&wake_addr, Duration::from_millis(120)) {
-        let _ = stream.write_all(b"RAISE\n");
-        let _ = stream.flush();
-        return;
-    }
+        // Instância única: se o Asmonux.Assis já estiver rodando e o usuário clicar novamente no ícone/atalho,
+        // traz a janela existente para o primeiro plano e encerra esta segunda instância.
+        let wake_addr = SocketAddr::from(([127, 0, 0, 1], wake_port));
+        if let Ok(mut stream) = TcpStream::connect_timeout(&wake_addr, Duration::from_millis(120)) {
+            let _ = stream.write_all(b"RAISE\n");
+            let _ = stream.flush();
+            return;
+        }
+        (Some(cfg), wake_port)
+    };
+    #[cfg(not(desktop))]
+    let (startup_cfg, wake_port): (Option<AsmonuxAssisConfig>, u16) = (None, 0);
 
     let raising_flag = Arc::new(AtomicBool::new(false));
     #[cfg(desktop)]
@@ -2069,6 +2075,17 @@ pub fn run() {
     });
     builder
         .setup(move |app| {
+            let cfg = match startup_cfg {
+                Some(c) => c,
+                None => {
+                    let base_dir = app
+                        .path()
+                        .app_data_dir()
+                        .unwrap_or_else(|_| AsmonuxAssisConfig::default_base_dir());
+                    AsmonuxAssisConfig::load_or_create(&base_dir)
+                        .expect("Falha ao inicializar config Asmonux.Assis")
+                }
+            };
             // O instalador traz os motores junto (resources/llama e resources/sherpa): usa eles,
             // a não ser que a config aponte outro binário. Só em memória: config.json não muda.
             let resources = app.path().resource_dir().ok();
