@@ -70,10 +70,12 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use tauri::{Emitter, Manager, State};
+#[cfg(desktop)]
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    Emitter, Manager, State, WindowEvent,
+    WindowEvent,
 };
 use tokio::sync::RwLock;
 use voice::stt::{self, transcribe_wav_bytes};
@@ -2031,17 +2033,20 @@ pub fn run() {
     }
 
     let raising_flag = Arc::new(AtomicBool::new(false));
+    #[cfg(desktop)]
     let raising_for_window = raising_flag.clone();
 
-    tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
-        .on_window_event(move |window, event| {
-            if window.label() == "main" {
-                if let WindowEvent::Focused(true) = event {
-                    bring_window_to_front(window.app_handle(), &raising_for_window);
-                }
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init());
+    #[cfg(desktop)]
+    let builder = builder.on_window_event(move |window, event| {
+        if window.label() == "main" {
+            if let WindowEvent::Focused(true) = event {
+                bring_window_to_front(window.app_handle(), &raising_for_window);
             }
-        })
+        }
+    });
+    builder
         .setup(move |app| {
             // O instalador traz os motores junto (resources/llama e resources/sherpa): usa eles,
             // a não ser que a config aponte outro binário. Só em memória: config.json não muda.
@@ -2115,72 +2120,77 @@ pub fn run() {
 
             // Posiciona a janela principal no canto superior direito da área útil logo na abertura
             // e aplica o modo always_on_top salvo (padrão: false, permanecendo em segundo plano ao clicar em outro app).
-            if let Some(win) = app.get_webview_window("main") {
-                let _ = win.set_always_on_top(initial_always_on_top);
-                if let Ok(Some(mon)) = win.current_monitor().or_else(|_| win.primary_monitor()) {
-                    let scale = mon.scale_factor();
-                    let area = mon.work_area();
-                    let area_x = area.position.x as f64 / scale;
-                    let area_y = area.position.y as f64 / scale;
-                    let area_w = area.size.width as f64 / scale;
-                    let win_w = 208.0;
-                    let margin = 24.0;
-                    let target_x = (area_x + area_w - win_w - margin).max(area_x);
-                    let target_y = area_y + margin;
-                    let _ = win.set_position(tauri::LogicalPosition::new(target_x, target_y));
-                }
-            }
-
-            // Listener local de instância única: eleva a janela quando o ícone/atalho é clicado novamente.
-            let wake_app = app.handle().clone();
-            let wake_raising = raising_flag.clone();
-            std::thread::spawn(move || {
-                if let Ok(listener) = TcpListener::bind(("127.0.0.1", wake_port)) {
-                    for stream in listener.incoming().flatten() {
-                        drop(stream);
-                        bring_window_to_front(&wake_app, &wake_raising);
+            #[cfg(desktop)]
+            {
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.set_always_on_top(initial_always_on_top);
+                    if let Ok(Some(mon)) = win.current_monitor().or_else(|_| win.primary_monitor()) {
+                        let scale = mon.scale_factor();
+                        let area = mon.work_area();
+                        let area_x = area.position.x as f64 / scale;
+                        let area_y = area.position.y as f64 / scale;
+                        let area_w = area.size.width as f64 / scale;
+                        let win_w = 208.0;
+                        let margin = 24.0;
+                        let target_x = (area_x + area_w - win_w - margin).max(area_x);
+                        let target_y = area_y + margin;
+                        let _ = win.set_position(tauri::LogicalPosition::new(target_x, target_y));
                     }
                 }
-            });
 
-            let show_item = MenuItem::with_id(app, "show", "Trazer para frente / Ocultar", true, None::<&str>)?;
-            let quit_item = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show_item, &quit_item])?;
-
-            if let Some(icon) = app.default_window_icon().cloned() {
-                let tray_menu_raising = raising_flag.clone();
-                let tray_click_raising = raising_flag.clone();
-                let _ = TrayIconBuilder::new()
-                    .icon(icon)
-                    .menu(&menu)
-                    .show_menu_on_left_click(false)
-                    .on_tray_icon_event(move |tray, event| {
-                        if let TrayIconEvent::Click {
-                            button: MouseButton::Left,
-                            button_state: MouseButtonState::Up,
-                            ..
-                        } = event
-                        {
-                            bring_window_to_front(tray.app_handle(), &tray_click_raising);
+                // Listener local de instância única: eleva a janela quando o ícone/atalho é clicado novamente.
+                let wake_app = app.handle().clone();
+                let wake_raising = raising_flag.clone();
+                std::thread::spawn(move || {
+                    if let Ok(listener) = TcpListener::bind(("127.0.0.1", wake_port)) {
+                        for stream in listener.incoming().flatten() {
+                            drop(stream);
+                            bring_window_to_front(&wake_app, &wake_raising);
                         }
-                    })
-                    .on_menu_event(move |app, event| match event.id.as_ref() {
-                        "show" => {
-                            if let Some(w) = app.get_webview_window("main") {
-                                let visible = w.is_visible().unwrap_or(false);
-                                let focused = w.is_focused().unwrap_or(false);
-                                if visible && focused {
-                                    let _ = w.hide();
-                                } else {
-                                    bring_window_to_front(app, &tray_menu_raising);
+                    }
+                });
+
+                let show_item = MenuItem::with_id(app, "show", "Trazer para frente / Ocultar", true, None::<&str>)?;
+                let quit_item = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
+                let menu = Menu::with_items(app, &[&show_item, &quit_item])?;
+
+                if let Some(icon) = app.default_window_icon().cloned() {
+                    let tray_menu_raising = raising_flag.clone();
+                    let tray_click_raising = raising_flag.clone();
+                    let _ = TrayIconBuilder::new()
+                        .icon(icon)
+                        .menu(&menu)
+                        .show_menu_on_left_click(false)
+                        .on_tray_icon_event(move |tray, event| {
+                            if let TrayIconEvent::Click {
+                                button: MouseButton::Left,
+                                button_state: MouseButtonState::Up,
+                                ..
+                            } = event
+                            {
+                                bring_window_to_front(tray.app_handle(), &tray_click_raising);
+                            }
+                        })
+                        .on_menu_event(move |app, event| match event.id.as_ref() {
+                            "show" => {
+                                if let Some(w) = app.get_webview_window("main") {
+                                    let visible = w.is_visible().unwrap_or(false);
+                                    let focused = w.is_focused().unwrap_or(false);
+                                    if visible && focused {
+                                        let _ = w.hide();
+                                    } else {
+                                        bring_window_to_front(app, &tray_menu_raising);
+                                    }
                                 }
                             }
-                        }
-                        "quit" => app.exit(0),
-                        _ => {}
-                    })
-                    .build(app);
+                            "quit" => app.exit(0),
+                            _ => {}
+                        })
+                        .build(app);
+                }
             }
+            let _ = initial_always_on_top;
+            let _ = wake_port;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
