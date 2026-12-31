@@ -369,6 +369,20 @@ pub fn detect_os_profile() -> OsProfile {
             native_launcher: "explorer".to_string(),
         }
     }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        OsProfile {
+            family,
+            pretty_name: "Android".to_string(),
+            distro_id: "android".to_string(),
+            arch,
+            desktop_env: "Android".to_string(),
+            display_server: "android".to_string(),
+            package_managers: Vec::new(),
+            preferred_terminal: "sh".to_string(),
+            native_launcher: "intent".to_string(),
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]

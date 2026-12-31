@@ -130,6 +130,11 @@ fn select_shell(preferred: Option<&str>) -> (&'static str, Vec<&'static str>) {
         }
         return ("zsh", vec!["-c"]);
     }
+    #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+    {
+        let _ = pref;
+        ("sh", vec!["-c"])
+    }
 }
 
 #[cfg(test)]

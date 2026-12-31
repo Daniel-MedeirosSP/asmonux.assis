@@ -234,6 +234,11 @@ pub fn send_os_notification(req: &OsNotificationRequest) -> Result<Option<u32>, 
             .map_err(|e| format!("Falha ao enviar notificação no Windows: {}", e))?;
         Ok(None)
     }
+    #[cfg(all(not(test), not(any(target_os = "linux", target_os = "macos", target_os = "windows"))))]
+    {
+        let _ = req;
+        Ok(None)
+    }
 }
 
 /// Fecha uma notificação persistente anterior pelo ID no Linux (GNOME/KDE/XFCE).

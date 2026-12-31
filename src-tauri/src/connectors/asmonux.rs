@@ -341,6 +341,11 @@ fn spawn_in_terminal(args: &[&str]) -> Result<(), String> {
         }
         Err("Não encontrei um emulador de terminal instalado (alacritty, xfce4-terminal, gnome-terminal ou ptyxis).".to_string())
     }
+    #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+    {
+        let _ = args;
+        Err("Execução em terminal externo não disponível no mobile.".to_string())
+    }
 }
 
 /// Executa uma ação integrada do ecossistema Asmonux.

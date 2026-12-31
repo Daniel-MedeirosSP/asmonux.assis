@@ -135,6 +135,18 @@ pub fn list_open_windows() -> Result<Vec<OpenWindowInfo>, String> {
             .collect();
         return Ok(items);
     }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    Ok(Vec::new())
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+fn list_running_apps() -> Result<Vec<RunningApp>, String> {
+    Ok(Vec::new())
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+fn request_quit(_app: &RunningApp) -> Result<(), String> {
+    Err("Fechamento de aplicativos externos não disponível no mobile.".to_string())
 }
 
 /// Names of the running apps that have a UI, without duplicates, in launch order.
@@ -567,6 +579,11 @@ pub fn focus_application(app_name: &str) -> Result<String, String> {
             return Ok(format!("Aplicativo '{}' focado.", name));
         }
         return Err(format!("Não consegui focar a janela '{}'.", clean));
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    {
+        let _ = clean;
+        Err("Foco de janelas não disponível no mobile.".to_string())
     }
 }
 

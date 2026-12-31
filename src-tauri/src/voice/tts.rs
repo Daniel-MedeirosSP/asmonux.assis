@@ -127,14 +127,22 @@ impl OfflineTtsEngine {
             })
             .map_err(|e| TtsError::SynthesisFailed(e.to_string()))?;
 
-        if let Ok(mut guard) = self.active_child.lock() {
-            *guard = Some(child);
-        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+        return Err(TtsError::SynthesisFailed(
+            "TTS nativo ainda não conectado neste dispositivo móvel.".to_string(),
+        ));
 
-        Ok(TtsResult {
-            engine: "native-offline-tts".to_string(),
-            spoke_chars: text.len(),
-        })
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        {
+            if let Ok(mut guard) = self.active_child.lock() {
+                *guard = Some(child);
+            }
+
+            Ok(TtsResult {
+                engine: "native-offline-tts".to_string(),
+                spoke_chars: text.len(),
+            })
+        }
     }
 }
 
@@ -163,5 +171,12 @@ fn play_wav_file(path: &std::path::Path) -> Result<Child, TtsError> {
             .or_else(|_| Command::new("paplay").arg(path).spawn())
             .or_else(|_| Command::new("aplay").arg(path).spawn())
             .map_err(|e| TtsError::SynthesisFailed(e.to_string()))
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    {
+        let _ = path;
+        Err(TtsError::SynthesisFailed(
+            "Reprodução WAV ainda não conectada neste dispositivo móvel.".to_string(),
+        ))
     }
 }

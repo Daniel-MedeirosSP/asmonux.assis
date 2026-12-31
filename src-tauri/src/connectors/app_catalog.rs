@@ -182,6 +182,20 @@ pub fn open_default_browser() -> Result<String, String> {
             Err("Não consegui abrir o navegador padrão.".to_string())
         }
     }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        Err("Abertura do navegador padrão ainda não implementada no mobile.".to_string())
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+fn scan_installed_apps() -> Result<Vec<InstalledApp>, String> {
+    Ok(Vec::new())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+fn launch(_app: &InstalledApp) -> Result<(), String> {
+    Err("Abertura de aplicativos ainda não implementada no mobile.".to_string())
 }
 
 #[cfg(target_os = "linux")]

@@ -201,6 +201,11 @@ pub fn open_target(target: &str) -> Result<String, String> {
         let child = Command::new(&mapped).spawn().map_err(|_| not_found())?;
         return Ok(format!("Aplicativo '{}' iniciado (PID {}).", mapped, child.id()));
     }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    {
+        let _ = (is_existing_path, effective_target, not_found);
+        Err("Abertura de aplicativos/arquivos ainda não implementada no mobile.".to_string())
+    }
 }
 
 /// Reconhece URLs com ou sem protocolo (`https://...`, `www.uol.com.br`, `github.com/user`, `localhost:3000`).
@@ -499,6 +504,11 @@ fn spawn_browser_with_url(kind: BrowserKind, url: &str, extra_args: &[String]) -
         }
         return Err(format!("Não consegui enviar a URL para {}.", kind.display_name()));
     }
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+    {
+        let _ = (kind, url, extra_args);
+        Err("Abertura de navegador ainda não implementada no mobile.".to_string())
+    }
 }
 
 /// Abre uma URL preferindo:
@@ -783,6 +793,11 @@ fn map_friendly_app_name(input: &str) -> &str {
             return "nautilus";
         }
         return input;
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    {
+        let _ = lower;
+        input
     }
 }
 

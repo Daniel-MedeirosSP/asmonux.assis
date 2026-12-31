@@ -94,6 +94,11 @@ pub fn open_system_calendar(date_iso: Option<&str>) -> Result<String, String> {
             .map_err(|e| format!("Falha ao abrir Calendário: {}", e))?;
         Ok("Abrindo Calendário do Windows.".to_string())
     }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        let _ = date_iso;
+        Err("Abertura do calendário nativo ainda não implementada no mobile.".to_string())
+    }
 }
 
 /// Cria, salva (JSON + `.ics`) e sincroniza no calendário do sistema um compromisso a partir de texto livre.

@@ -258,9 +258,12 @@ async fn set_always_on_top(
         cfg.always_on_top = enabled;
         cfg.save().map_err(|e| e.to_string())?;
     }
+    #[cfg(desktop)]
     if let Some(win) = app.get_webview_window("main") {
         win.set_always_on_top(enabled).map_err(|e| e.to_string())?;
     }
+    #[cfg(not(desktop))]
+    let _ = app;
     Ok(())
 }
 
@@ -1941,32 +1944,42 @@ fn snooze_ringing_alarm(
 /// Enquanto um alarme está tocando, mantém a janela visível por cima dos outros apps
 /// (inclusive sobre janelas maximizadas no GNOME/Windows/macOS) até o usuário clicar em Parar/Soneca.
 fn pin_window_for_ringing(app: &tauri::AppHandle) {
-    let app_handle = app.clone();
-    tauri::async_runtime::spawn(async move {
-        if let Some(w) = app_handle.get_webview_window("main") {
-            let _ = w.unminimize();
-            let _ = w.show();
-            let _ = w.set_always_on_top(true);
-            let _ = w.set_focus();
-        }
-    });
+    #[cfg(desktop)]
+    {
+        let app_handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Some(w) = app_handle.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_always_on_top(true);
+                let _ = w.set_focus();
+            }
+        });
+    }
+    #[cfg(not(desktop))]
+    let _ = app;
 }
 
 /// Restaura a preferência `always_on_top` do usuário assim que não houver mais alarmes tocando.
 fn sync_ringing_window_pin(app: &tauri::AppHandle) {
-    let app_handle = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let Some(state) = app_handle.try_state::<AppState>() else {
-            return;
-        };
-        if state.timers.has_ringing() {
-            return;
-        }
-        let saved_on_top = state.config.read().await.always_on_top;
-        if let Some(w) = app_handle.get_webview_window("main") {
-            let _ = w.set_always_on_top(saved_on_top);
-        }
-    });
+    #[cfg(desktop)]
+    {
+        let app_handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let Some(state) = app_handle.try_state::<AppState>() else {
+                return;
+            };
+            if state.timers.has_ringing() {
+                return;
+            }
+            let saved_on_top = state.config.read().await.always_on_top;
+            if let Some(w) = app_handle.get_webview_window("main") {
+                let _ = w.set_always_on_top(saved_on_top);
+            }
+        });
+    }
+    #[cfg(not(desktop))]
+    let _ = app;
 }
 
 #[tauri::command]
@@ -1977,44 +1990,52 @@ async fn get_browser_bridge_status(
 }
 
 fn bring_window_to_front(app: &tauri::AppHandle, raising: &Arc<AtomicBool>) {
-    if raising
-        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .is_err()
+    #[cfg(not(desktop))]
     {
+        let _ = (app, raising);
         return;
     }
-    let app_handle = app.clone();
-    let flag = raising.clone();
-    tauri::async_runtime::spawn(async move {
-        let keep_on_top = if let Some(state) = app_handle.try_state::<AppState>() {
-            state.config.read().await.always_on_top || state.timers.has_ringing()
-        } else {
-            false
-        };
-        if let Some(w) = app_handle.get_webview_window("main") {
-            let _ = w.unminimize();
-            let _ = w.show();
-            // Pulso rápido de z-order: garante que janelas sem borda subam acima de apps maximizados
-            // no GNOME Wayland/XWayland e no Windows, voltando à camada normal logo em seguida.
-            if !keep_on_top {
-                let _ = w.set_always_on_top(true);
-            }
-            let _ = w.set_focus();
-            if !keep_on_top {
-                tokio::time::sleep(Duration::from_millis(90)).await;
-                let still_normal = if let Some(state) = app_handle.try_state::<AppState>() {
-                    !state.config.read().await.always_on_top && !state.timers.has_ringing()
-                } else {
-                    true
-                };
-                if still_normal {
-                    let _ = w.set_always_on_top(false);
+    #[cfg(desktop)]
+    {
+        if raising
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return;
+        }
+        let app_handle = app.clone();
+        let flag = raising.clone();
+        tauri::async_runtime::spawn(async move {
+            let keep_on_top = if let Some(state) = app_handle.try_state::<AppState>() {
+                state.config.read().await.always_on_top || state.timers.has_ringing()
+            } else {
+                false
+            };
+            if let Some(w) = app_handle.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                // Pulso rápido de z-order: garante que janelas sem borda subam acima de apps maximizados
+                // no GNOME Wayland/XWayland e no Windows, voltando à camada normal logo em seguida.
+                if !keep_on_top {
+                    let _ = w.set_always_on_top(true);
+                }
+                let _ = w.set_focus();
+                if !keep_on_top {
+                    tokio::time::sleep(Duration::from_millis(90)).await;
+                    let still_normal = if let Some(state) = app_handle.try_state::<AppState>() {
+                        !state.config.read().await.always_on_top && !state.timers.has_ringing()
+                    } else {
+                        true
+                    };
+                    if still_normal {
+                        let _ = w.set_always_on_top(false);
+                    }
                 }
             }
-        }
-        tokio::time::sleep(Duration::from_millis(250)).await;
-        flag.store(false, Ordering::SeqCst);
-    });
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            flag.store(false, Ordering::SeqCst);
+        });
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
